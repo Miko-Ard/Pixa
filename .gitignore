@@ -1,0 +1,43 @@
+# Python
+backend/.venv/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+*.egg-info/
+
+# Local data / databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+.pixa/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Build outputs
+dist/
+build/
+*.spec
+src-tauri/target/
+
+# Logs & environment
+*.log
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# TypeScript build cache
+*.tsbuildinfo
+
+# Local scratch screenshots / screen recordings
+*.mp4
+*.jpeg
+Cuplikan layar*.png
+8a63706c-*.png

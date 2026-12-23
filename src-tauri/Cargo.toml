@@ -1,0 +1,21 @@
+[package]
+name = "pixa"
+version = "0.1.0"
+description = "Pixa — Voice-to-Prompt Formatter (Antigravity CLI Integrated)"
+authors = ["Pixa"]
+edition = "2021"
+
+[lib]
+name = "pixa_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+notify = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "5"
