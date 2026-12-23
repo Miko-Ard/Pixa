@@ -88,6 +88,8 @@ export default function App() {
   const transcribingRef = useRef(false);
   const recordSeqRef = useRef(0);
   const lastTypingAtRef = useRef(0);
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingUpdatesRef = useRef<Partial<SettingsModel>>({});
   const recognitionRef = useRef<any>(null);
   const finalTranscriptRef = useRef("");
   const latestTranscriptRef = useRef("");
@@ -509,16 +511,25 @@ export default function App() {
 
   const handleUpdateSettings = async (updates: Partial<SettingsModel>) => {
     setSettings((prev) => ({ ...prev, ...updates }));
-    try {
-      const saved = await api.updateSettings(updates);
-      setSettings(saved);
-      if (updates.always_on_top !== undefined) {
-        window.pywebview?.api?.set_pinned?.(updates.always_on_top);
-        window.pywebview?.api?.set_always_on_top?.(updates.always_on_top);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan pengaturan.");
+    if (updates.always_on_top !== undefined) {
+      window.pywebview?.api?.set_pinned?.(updates.always_on_top);
+      window.pywebview?.api?.set_always_on_top?.(updates.always_on_top);
     }
+    // Debounce frequent saves (color picker drag / vertical slider drag) so backend isn't spammed
+    pendingUpdatesRef.current = { ...pendingUpdatesRef.current, ...updates };
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(async () => {
+      const payload = pendingUpdatesRef.current;
+      pendingUpdatesRef.current = {};
+      saveTimerRef.current = null;
+      try {
+        await api.updateSettings(payload);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Gagal menyimpan pengaturan.");
+      }
+    }, 180);
   };
 
   const handleSelectModel = (id: string) => {
@@ -547,6 +558,12 @@ export default function App() {
           : "idle";
 
   const isLeft = settings.dock_side === "left";
+  const glassRimStroke =
+    settings.ui_style === "liquid_glass"
+      ? settings.theme === "dark"
+        ? "rgba(255, 255, 255, 0.30)"
+        : "rgba(255, 255, 255, 0.72)"
+      : undefined;
 
   // Unified DOM notch morph for buttery-smooth Nusa-style expand/collapse
   return (
@@ -567,6 +584,7 @@ export default function App() {
             <ConcaveCorner
               size={expanded ? 24 : 20}
               position={isLeft ? "top-left" : "top-right"}
+              rimStroke={glassRimStroke}
             />
           </div>
 
@@ -670,6 +688,7 @@ export default function App() {
             <ConcaveCorner
               size={expanded ? 24 : 20}
               position={isLeft ? "bottom-left" : "bottom-right"}
+              rimStroke={glassRimStroke}
             />
           </div>
         </div>

@@ -264,8 +264,10 @@ class NotchController:
             self.col_x = self.monitor_right - self.col_w + right_inset
 
         frac = max(0.05, min(0.95, self.dock_y_percent / 100.0))
+        work_bottom = int(m["work_bottom"])
         self.exp_y = work_top + int(round(max(0, work_h - self.exp_h) * frac))
-        self.col_y = work_top + int(round(max(0, work_h - self.col_h) * frac))
+        anchor_cy = self.exp_y + self.exp_h // 2
+        self.col_y = max(work_top, min(work_bottom - self.col_h, anchor_cy - self.col_h // 2))
 
     def apply_geometry(self) -> None:
         self._compute_geometry()

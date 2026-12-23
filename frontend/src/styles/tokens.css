@@ -254,7 +254,16 @@ textarea:focus-visible {
   background: var(--notch-glass-sheen), var(--bg-notch);
   backdrop-filter: var(--notch-glass-filter);
   -webkit-backdrop-filter: var(--notch-glass-filter);
-  box-shadow: var(--notch-glass-rim);
+  border-top: 1.5px solid var(--border-strong);
+  border-bottom: 1.5px solid var(--border-strong);
+  border-left: 1.5px solid var(--border-strong);
+  border-right: none;
+  box-shadow: none;
+}
+
+[data-ui-style="liquid_glass"] .notch-viewport.side-left .notch-body {
+  border-left: none;
+  border-right: 1.5px solid var(--border-strong);
 }
 
 [data-ui-style="liquid_glass"] .command-box {

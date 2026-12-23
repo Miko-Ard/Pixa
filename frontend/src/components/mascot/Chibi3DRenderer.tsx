@@ -81,7 +81,7 @@ async function recolorCustomHex(hex: string): Promise<string> {
   if (cached) return cached;
 
   const img = await loadBaseImage();
-  const size = 256; // crisp & fast (<8ms) for live custom color picker
+  const size = 128; // crisp at 44-92px display size and 4x faster for live color dragging
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -118,9 +118,10 @@ async function recolorCustomHex(hex: string): Promise<string> {
     );
     const C = Math.hypot(oa, ob);
     const dL = L - L_ref;
+    const baseL = isDark ? Math.max(0.24, L_tgt + 0.05) : L_tgt;
     const L_new = isDark
-      ? Math.max(0.07, Math.min(0.86, L_tgt + 0.05 + dL * 1.25))
-      : Math.max(0.06, Math.min(0.96, L_tgt + dL * 0.95));
+      ? Math.max(0.11, Math.min(0.88, baseL + dL * 2.1))
+      : Math.max(0.06, Math.min(0.96, baseL + dL * 0.95));
     const C_new = Math.max(0, Math.min(isDark ? 0.14 : 0.34, C * (C_tgt / C_ref)));
     const [rl, gl, bl] = oklabToLinearRgb(L_new, C_new * cosH, C_new * sinH);
     d[i] = Math.round(linearToSrgb(rl) * 255);
@@ -161,11 +162,14 @@ export function Chibi3DRenderer({
       return;
     }
     let cancelled = false;
-    void recolorCustomHex(key).then((url) => {
-      if (!cancelled) setSrc(url);
-    });
+    const timer = window.setTimeout(() => {
+      void recolorCustomHex(key).then((url) => {
+        if (!cancelled) setSrc(url);
+      });
+    }, 60);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [key, presetSrc]);
 
