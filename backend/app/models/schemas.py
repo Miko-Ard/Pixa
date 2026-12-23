@@ -104,18 +104,19 @@ class SettingsModel(BaseModel):
     auto_refine: bool = True
     prompt_style: PromptStyleType = "singkat"
     hotkey: str = "ctrl+shift+space"
-    always_on_top: bool = True
+    always_on_top: bool = False
     default_model: str = ""
     use_vocab_hints: bool = True
-    theme: Literal["light", "dark"] = "light"
-    mascot_color: str = "#FF4FA3"
+    theme: Literal["light", "dark"] = "dark"
+    mascot_color: str = "#000000"
     mascot_eye_style: Literal["kapsul", "bulat", "sipit"] = "kapsul"
     mascot_type: Literal["api", "kucing", "chibi"] = "api"
     ui_style: Literal["default", "liquid_glass"] = "default"
     dock_side: Literal["right", "left"] = "right"
-    dock_y_percent: int = 50
+    dock_y_percent: int = Field(default=50, ge=5, le=95)
     auto_startup: bool = False
-    monitor_index: int = 0
+    monitor_index: int = Field(default=0, ge=0)
+    onboarding_completed: bool = False
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -138,3 +139,8 @@ class SettingsUpdateRequest(BaseModel):
     dock_y_percent: int | None = None
     auto_startup: bool | None = None
     monitor_index: int | None = None
+    onboarding_completed: bool | None = None
+
+
+class STTDownloadRequest(BaseModel):
+    model_name: Literal["small", "large-v3-turbo"] = "large-v3-turbo"

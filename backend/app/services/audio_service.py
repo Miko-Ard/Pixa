@@ -15,6 +15,8 @@ logger = logging.getLogger(__name__)
 SAMPLE_RATE = 16000
 CHANNELS = 1
 LEVEL_BARS = 24
+MAX_RECORD_SECONDS = 300
+MAX_FRAMES = int((SAMPLE_RATE * MAX_RECORD_SECONDS) / 1024) + 1
 
 
 def list_input_devices() -> list[dict]:
@@ -42,6 +44,8 @@ def normalize_audio(audio_f32: np.ndarray) -> np.ndarray:
     """Gently boost quiet speech up to 0.75 peak without amplifying silent noise floor."""
     if audio_f32.size == 0:
         return audio_f32
+    if not np.all(np.isfinite(audio_f32)):
+        audio_f32 = np.nan_to_num(audio_f32, nan=0.0, posinf=0.0, neginf=0.0)
     peak = float(np.max(np.abs(audio_f32)))
     if 0.02 < peak < 0.5:
         gain = min(3.0, 0.75 / peak)
@@ -90,7 +94,8 @@ class AudioRecorder:
         with self._lock:
             if not self._recording:
                 return
-            self._frames.append(chunk)
+            if len(self._frames) < MAX_FRAMES:
+                self._frames.append(chunk)
             self._levels.append(round(normalized, 3))
 
     def start(self, device_index: int | None = None) -> None:
@@ -159,6 +164,21 @@ class AudioRecorder:
 
         actual_duration = len(audio_data) / float(SAMPLE_RATE)
         return tmp_path, round(max(duration, actual_duration), 2)
+
+    def abort(self) -> None:
+        """Safely stop and discard any active recording stream during shutdown."""
+        with self._lock:
+            stream = self._stream
+            self._stream = None
+            self._recording = False
+            self._frames = []
+            self._levels = deque([0.0] * LEVEL_BARS, maxlen=LEVEL_BARS)
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception as exc:
+                logger.debug("Error aborting audio stream: %s", exc)
 
 
 recorder = AudioRecorder()

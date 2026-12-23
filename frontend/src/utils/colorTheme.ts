@@ -7,6 +7,12 @@ export interface MascotPreset {
 
 export const MASCOT_PRESETS: MascotPreset[] = [
   {
+    id: "obsidian",
+    label: "Obsidian Black",
+    color: "#000000",
+    gradient: "linear-gradient(135deg, #4A505C 0%, #090B0E 100%)",
+  },
+  {
     id: "coral",
     label: "Coral Flame",
     color: "#FF6B3D",
@@ -51,7 +57,7 @@ export interface HSL {
 }
 
 export function hexToHsl(hex: string): HSL {
-  let clean = (hex || "#FF4FA3").replace("#", "").trim();
+  let clean = (hex || "#000000").replace("#", "").trim();
   if (clean.length === 3) {
     clean = clean
       .split("")
@@ -59,9 +65,9 @@ export function hexToHsl(hex: string): HSL {
       .join("");
   }
   const num = parseInt(clean, 16);
-  const r = Number.isNaN(num) ? 255 / 255 : ((num >> 16) & 255) / 255;
-  const g = Number.isNaN(num) ? 79 / 255 : ((num >> 8) & 255) / 255;
-  const b = Number.isNaN(num) ? 163 / 255 : (num & 255) / 255;
+  const r = Number.isNaN(num) ? 0 : ((num >> 16) & 255) / 255;
+  const g = Number.isNaN(num) ? 0 : ((num >> 8) & 255) / 255;
+  const b = Number.isNaN(num) ? 0 : (num & 255) / 255;
 
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
@@ -120,28 +126,36 @@ export interface MascotPalette {
 export function deriveMascotPalette(hex: string, theme: "light" | "dark"): MascotPalette {
   const { h, s, l } = hexToHsl(hex);
   const isNeutral = s < 14;
+  const isPureGray = s < 4;
+  // Use cool neutral slate hue (220) instead of red (0) for pure grayscale/black mascots
+  const hEff = isPureGray ? 220 : h;
 
   const isDarkColor = isNeutral || l < 30;
 
   // Plush 3D flame stops (extra luminous highlight contrast for dark/black mascots)
+  const bodySat = isPureGray ? 0 : Math.min(28, s + 6);
   const highlight = isDarkColor
-    ? hsla(h, Math.min(24, s + 8), Math.min(82, Math.max(46, l + 38)))
-    : hsla(h - 8, Math.min(100, s + 8), Math.min(86, l + 24));
+    ? hsla(hEff, isPureGray ? 0 : Math.min(24, s + 8), Math.min(82, Math.max(46, l + 46)))
+    : hsla(hEff - 8, Math.min(100, s + 8), Math.min(86, l + 24));
   const mid = isDarkColor
-    ? hsla(h, Math.min(28, s + 6), Math.max(18, Math.min(34, l + 8)))
-    : hsla(h, Math.min(100, s + 4), Math.max(24, Math.min(62, l)));
+    ? hsla(hEff, bodySat, Math.max(16, Math.min(34, l + 16)))
+    : hsla(hEff, Math.min(100, s + 4), Math.max(24, Math.min(62, l)));
   const deep = isDarkColor
-    ? hsla(h, Math.min(24, s + 6), Math.max(6, l - 6))
-    : hsla(h + 12, Math.min(100, s + 10), Math.max(22, l - 18));
+    ? hsla(hEff, isPureGray ? 0 : Math.min(24, s + 6), Math.max(5, l + 2))
+    : hsla(hEff + 12, Math.min(100, s + 10), Math.max(22, l - 18));
   const rim = isDarkColor
-    ? hsla(h, Math.min(20, s + 4), 92, 0.72)
-    : hsla(h - 14, Math.min(100, s + 10), Math.min(94, l + 34), 0.92);
-  const glow = hsla(h, Math.min(95, s + 6), Math.min(66, l + 10), theme === "dark" ? 0.5 : 0.38);
+    ? hsla(hEff, isPureGray ? 0 : Math.min(20, s + 4), 92, 0.76)
+    : hsla(hEff - 14, Math.min(100, s + 10), Math.min(94, l + 34), 0.92);
+  const glow = isPureGray
+    ? theme === "dark"
+      ? "rgba(210, 218, 232, 0.34)"
+      : "rgba(30, 36, 48, 0.28)"
+    : hsla(hEff, Math.min(95, s + 6), Math.min(66, l + 10), theme === "dark" ? 0.5 : 0.38);
   const accent = isNeutral
     ? theme === "dark"
       ? "#A3B1C6"
-      : "#252D3D"
-    : hsla(h, Math.min(96, s + 6), theme === "dark" ? Math.min(72, l + 12) : Math.max(46, Math.min(58, l)));
+      : "#1E2430"
+    : hsla(hEff, Math.min(96, s + 6), theme === "dark" ? Math.min(72, l + 12) : Math.max(46, Math.min(58, l)));
 
   if (theme === "dark") {
     return {
@@ -151,23 +165,23 @@ export function deriveMascotPalette(hex: string, theme: "light" | "dark"): Masco
       rim,
       glow,
       accent,
-      surfaceBase: hsla(h, Math.min(36, s), 9),
-      mesh1: hsla(h, Math.min(94, s + 12), Math.max(38, Math.min(58, l)), 0.8),
-      mesh2: hsla(h + 28, Math.min(90, s + 8), 48, 0.62),
-      mesh3: hsla(h - 30, Math.min(92, s + 10), 54, 0.54),
-      mesh4: hsla(h + 14, Math.min(68, s), 16, 0.85),
+      surfaceBase: isPureGray ? "#0E1015" : hsla(hEff, Math.min(36, s), 9),
+      mesh1: isPureGray ? "rgba(110, 122, 146, 0.36)" : hsla(hEff, Math.min(94, s + 12), Math.max(38, Math.min(58, l)), 0.8),
+      mesh2: isPureGray ? "rgba(56, 64, 80, 0.52)" : hsla(hEff + 28, Math.min(90, s + 8), 48, 0.62),
+      mesh3: isPureGray ? "rgba(148, 160, 184, 0.24)" : hsla(hEff - 30, Math.min(92, s + 10), 54, 0.54),
+      mesh4: isPureGray ? "rgba(20, 24, 32, 0.88)" : hsla(hEff + 14, Math.min(68, s), 16, 0.85),
       cardInk: "#FFFFFF",
       cardMuted: "rgba(255, 255, 255, 0.74)",
       pillBg: isNeutral
-        ? "#2B3345"
-        : hsla(h, Math.min(92, s + 6), Math.max(42, Math.min(56, l)), 0.96),
+        ? "#262B36"
+        : hsla(hEff, Math.min(92, s + 6), Math.max(42, Math.min(56, l)), 0.96),
       pillBorder: "rgba(255, 255, 255, 0.2)",
       pillText: "#FFFFFF",
     };
   }
 
   // White Mode: dreamy pastel aurora mesh inspired by Figma media 1 & 2
-  const meshSat = isNeutral ? 28 : Math.min(96, s + 8);
+  const meshSat = isNeutral ? 14 : Math.min(96, s + 8);
   return {
     highlight,
     mid,
@@ -175,14 +189,14 @@ export function deriveMascotPalette(hex: string, theme: "light" | "dark"): Masco
     rim,
     glow,
     accent,
-    surfaceBase: hsla(h, isNeutral ? 14 : 42, 97),
-    mesh1: hsla(h, meshSat, 64, 0.82),
-    mesh2: hsla(h + 24, Math.min(92, meshSat), 76, 0.68),
-    mesh3: hsla(h - 26, Math.min(90, meshSat), 82, 0.58),
-    mesh4: hsla(h - 6, isNeutral ? 10 : 50, 98, 0.92),
+    surfaceBase: isPureGray ? "#F4F5F8" : hsla(hEff, isNeutral ? 10 : 42, 97),
+    mesh1: isPureGray ? "rgba(182, 190, 206, 0.62)" : hsla(hEff, meshSat, 64, 0.82),
+    mesh2: isPureGray ? "rgba(214, 220, 232, 0.72)" : hsla(hEff + 24, Math.min(92, meshSat), 76, 0.68),
+    mesh3: isPureGray ? "rgba(154, 164, 182, 0.44)" : hsla(hEff - 26, Math.min(90, meshSat), 82, 0.58),
+    mesh4: isPureGray ? "rgba(250, 251, 253, 0.94)" : hsla(hEff - 6, isNeutral ? 8 : 50, 98, 0.92),
     cardInk: "#151821",
     cardMuted: "rgba(21, 24, 33, 0.68)",
-    pillBg: isNeutral ? "#252D3D" : hsla(h, Math.min(90, s + 6), Math.max(46, Math.min(62, l)), 0.92),
+    pillBg: isNeutral ? "#181B22" : hsla(hEff, Math.min(90, s + 6), Math.max(46, Math.min(62, l)), 0.92),
     pillBorder: "rgba(255, 255, 255, 0.7)",
     pillText: "#FFFFFF",
   };

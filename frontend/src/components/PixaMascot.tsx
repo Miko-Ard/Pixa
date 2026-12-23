@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { deriveMascotPalette } from "../utils/colorTheme";
 import { Chibi3DRenderer } from "./mascot/Chibi3DRenderer";
 import { MascotEyesOverlay } from "./mascot/MascotEyesOverlay";
@@ -44,21 +44,13 @@ const CAT_PATH =
   "C16 61, 18 50, 23 42 " +
   "L20 35 L25 32 L19 29 L24 26 Z";
 
-// Cute curved flame ahoge tuft on top of Chibi
-const CHIBI_AHOGE_PATH =
-  "M46 18 C43 12, 47 7, 51 10 C50 6, 55 4, 57 9 C60 13, 57 18, 52 19 Z";
-
-// Chibi dome (upper hair silhouette)
-const CHIBI_DOME_PATH =
-  "M17 56 C17 30, 32 16, 50 16 C68 16, 83 30, 83 56 C83 62, 79 65, 73 64 L27 64 C21 65, 17 62, 17 56 Z";
-
 /**
  * Plush 3D-shaded Pixa Mascot supporting 3 silhouettes:
  * - "api" (3-peak flame blob)
  * - "kucing" (notched-ear cat with whisker pills)
- * - "chibi" (soft-3D vinyl chibi girl matching reference with scalloped curls, ears, AO shadows & calibrated small eyes)
+ * - "chibi" (soft-3D vinyl chibi rendered from pre-baked WebP assets + OKLCH recoloring)
  */
-export function PixaMascot({
+export const PixaMascot = memo(function PixaMascot({
   mascotType = "api",
   color,
   eyeStyle,
@@ -74,6 +66,7 @@ export function PixaMascot({
   const uid = useId().replace(/:/g, "");
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const clickTimersRef = useRef<number[]>([]);
 
   const [eyeOffset, setEyeOffset] = useState({ x: 0, y: 0 });
   const [isBlinking, setIsBlinking] = useState(false);
@@ -91,28 +84,49 @@ export function PixaMascot({
     !activeSleeping && !activeSurprised && (state === "happy" || isSquinting || forcedExpression === "sipit");
 
   useEffect(() => {
+    return () => {
+      clickTimersRef.current.forEach((id) => window.clearTimeout(id));
+      clickTimersRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!interactive) return;
+    let rafId: number | null = null;
+    let latestX = 0;
+    let latestY = 0;
+
     const handleMove = (e: MouseEvent) => {
       if (activeSleeping || forcedExpression === "melirik" || state === "thinking") return;
-      const el = svgRef.current || wrapRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const dx = e.clientX - cx;
-      const dy = e.clientY - cy;
-      const dist = Math.hypot(dx, dy) || 1;
-      const maxX = mascotType === "chibi" ? 3.2 : 4.2;
-      const maxY = mascotType === "chibi" ? 2.2 : 2.8;
-      const factor = Math.min(1, dist / 220);
-      setEyeOffset({
-        x: (dx / dist) * maxX * factor,
-        y: (dy / dist) * maxY * factor,
+      latestX = e.clientX;
+      latestY = e.clientY;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const el = svgRef.current || wrapRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const dx = latestX - cx;
+        const dy = latestY - cy;
+        const dist = Math.hypot(dx, dy) || 1;
+        const maxX = mascotType === "chibi" ? 3.2 : 4.2;
+        const maxY = mascotType === "chibi" ? 2.2 : 2.8;
+        const factor = Math.min(1, dist / 220);
+        setEyeOffset({
+          x: (dx / dist) * maxX * factor,
+          y: (dy / dist) * maxY * factor,
+        });
       });
     };
 
     window.addEventListener("mousemove", handleMove, { passive: true });
-    return () => window.removeEventListener("mousemove", handleMove);
-  }, [activeSleeping, forcedExpression, state, mascotType]);
+    return () => {
+      window.removeEventListener("mousemove", handleMove);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [interactive, activeSleeping, forcedExpression, state, mascotType]);
 
   useEffect(() => {
     if (forcedExpression || state === "happy" || activeSleeping) return;
@@ -178,8 +192,9 @@ export function PixaMascot({
     if (!interactive) return;
     setIsBooping(true);
     setIsSquinting(true);
-    window.setTimeout(() => setIsBooping(false), 380);
-    window.setTimeout(() => setIsSquinting(false), 580);
+    const t1 = window.setTimeout(() => setIsBooping(false), 380);
+    const t2 = window.setTimeout(() => setIsSquinting(false), 580);
+    clickTimersRef.current.push(t1, t2);
     onClick?.();
   };
 
@@ -288,24 +303,6 @@ export function PixaMascot({
             <stop offset="100%" stopColor={palette.deep} />
           </radialGradient>
 
-          <radialGradient id={`curl-${uid}`} cx="40%" cy="28%" r="72%">
-            <stop offset="0%" stopColor={palette.highlight} />
-            <stop offset="56%" stopColor={palette.mid} />
-            <stop offset="100%" stopColor={palette.deep} />
-          </radialGradient>
-
-          <radialGradient id={`face-${uid}`} cx="50%" cy="56%" r="60%">
-            <stop offset="0%" stopColor={palette.highlight} />
-            <stop offset="52%" stopColor={palette.mid} />
-            <stop offset="100%" stopColor={palette.deep} />
-          </radialGradient>
-
-          <radialGradient id={`ear-${uid}`} cx="38%" cy="32%" r="70%">
-            <stop offset="0%" stopColor={palette.highlight} />
-            <stop offset="60%" stopColor={palette.mid} />
-            <stop offset="100%" stopColor={palette.deep} />
-          </radialGradient>
-
           <radialGradient id={`bounce-${uid}`} cx="50%" cy="94%" r="54%">
             <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.34" />
             <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
@@ -316,11 +313,6 @@ export function PixaMascot({
             <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.0" />
           </linearGradient>
 
-          <linearGradient id={`chin-rim-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
-            <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.38" />
-          </linearGradient>
-
           <clipPath id={`clip-flame-${uid}`}>
             <path d={FLAME_PATH} />
           </clipPath>
@@ -329,16 +321,8 @@ export function PixaMascot({
             <path d={CAT_PATH} />
           </clipPath>
 
-          <clipPath id={`clip-face-${uid}`}>
-            <ellipse cx="50" cy="61.5" rx="23.5" ry="20.5" />
-          </clipPath>
-
           <filter id={`soft-${uid}`} x="-30%" y="-30%" width="160%" height="160%">
             <feGaussianBlur stdDeviation="3.4" />
-          </filter>
-
-          <filter id={`ao-${uid}`} x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="2.1" />
           </filter>
 
           <radialGradient id={`shadow-${uid}`} cx="50%" cy="50%" r="50%">
@@ -496,4 +480,4 @@ export function PixaMascot({
       )}
     </div>
   );
-}
+});

@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import FRONTEND_DIST_DIR, get_agy_executable, get_brain_dir
 from app.database import init_db
 from app.routers import models, refine, sessions, settings, transcribe
+from app.services.audio_service import recorder
 from app.services.display_service import list_monitors
 from app.services.stt_service import stt_service
 from app.services.watcher_service import TranscriptWatcher
@@ -31,6 +32,7 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
         watcher.start()
     yield
     watcher.stop()
+    recorder.abort()
 
 
 app = FastAPI(
@@ -41,8 +43,8 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$|^tauri://localhost$|^https?://tauri\.localhost$",
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

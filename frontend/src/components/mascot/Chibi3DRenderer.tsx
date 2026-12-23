@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
+import chibiBlack from "../../assets/mascots/chibi/chibi-black.webp";
 import chibiCoral from "../../assets/mascots/chibi/chibi-coral.webp";
 import chibiPink from "../../assets/mascots/chibi/chibi-pink.webp";
 import chibiSky from "../../assets/mascots/chibi/chibi-sky.webp";
@@ -7,6 +8,7 @@ import chibiMint from "../../assets/mascots/chibi/chibi-mint.webp";
 import chibiMidnight from "../../assets/mascots/chibi/chibi-midnight.webp";
 
 const PRESET_MAP: Record<string, string> = {
+  "#000000": chibiBlack,
   "#ff6b3d": chibiCoral,
   "#ff4fa3": chibiPink,
   "#38a1ff": chibiSky,
@@ -146,19 +148,21 @@ interface Chibi3DRendererProps {
   isListening: boolean;
 }
 
-export function Chibi3DRenderer({
+export const Chibi3DRenderer = memo(function Chibi3DRenderer({
   color,
   size,
   glowColor,
   isListening,
 }: Chibi3DRendererProps) {
-  const key = (color || "#7c72ff").toLowerCase();
+  const key = (color || "#000000").toLowerCase();
   const presetSrc = PRESET_MAP[key];
-  const [src, setSrc] = useState<string>(presetSrc || chibiPeriwinkle);
+  const immediateSrc = presetSrc || customCache.get(key);
+  const [src, setSrc] = useState<string>(immediateSrc || chibiBlack);
 
   useEffect(() => {
-    if (presetSrc) {
-      setSrc(presetSrc);
+    const syncSrc = PRESET_MAP[key] || customCache.get(key);
+    if (syncSrc) {
+      setSrc(syncSrc);
       return;
     }
     let cancelled = false;
@@ -171,7 +175,7 @@ export function Chibi3DRenderer({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [key, presetSrc]);
+  }, [key]);
 
   return (
     <img
@@ -193,4 +197,4 @@ export function Chibi3DRenderer({
       }}
     />
   );
-}
+});

@@ -15,11 +15,11 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "auto_refine": "true",
     "prompt_style": "singkat",
     "hotkey": "ctrl+shift+space",
-    "always_on_top": "true",
+    "always_on_top": "false",
     "default_model": "",
     "use_vocab_hints": "true",
-    "theme": "light",
-    "mascot_color": "#FF4FA3",
+    "theme": "dark",
+    "mascot_color": "#000000",
     "mascot_eye_style": "kapsul",
     "mascot_type": "api",
     "ui_style": "default",
@@ -27,6 +27,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "dock_y_percent": "50",
     "auto_startup": "false",
     "monitor_index": "0",
+    "onboarding_completed": "false",
 }
 
 

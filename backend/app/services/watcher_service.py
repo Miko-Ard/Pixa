@@ -64,6 +64,12 @@ class _TranscriptHandler(FileSystemEventHandler):
             except Exception as exc:
                 logger.debug("Watcher callback failed for %s: %s", session_id, exc)
 
+    def cancel_all(self) -> None:
+        with self._lock:
+            for timer in self._timers.values():
+                timer.cancel()
+            self._timers.clear()
+
     def on_modified(self, event: FileSystemEvent) -> None:
         if event.is_directory:
             return
@@ -82,6 +88,7 @@ class _TranscriptHandler(FileSystemEventHandler):
 class TranscriptWatcher:
     def __init__(self, on_change: Callable[[str], None] | None = None) -> None:
         self._observer: Observer | None = None
+        self._handler: _TranscriptHandler | None = None
         self._on_change = on_change
         self._active_session_id: str | None = None
 
@@ -104,10 +111,14 @@ class TranscriptWatcher:
         observer.schedule(handler, str(brain_dir), recursive=True)
         observer.daemon = True
         observer.start()
+        self._handler = handler
         self._observer = observer
         logger.info("Started transcript watcher on %s", brain_dir)
 
     def stop(self) -> None:
+        if self._handler is not None:
+            self._handler.cancel_all()
+            self._handler = None
         if self._observer is not None:
             self._observer.stop()
             self._observer.join(timeout=3)

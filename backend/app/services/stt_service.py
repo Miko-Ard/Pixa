@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import ctypes
+import fnmatch
+import gc
 import logging
 import os
 import site
+import sys
 import threading
 import time
 import wave
@@ -12,32 +15,90 @@ from typing import Any
 
 import numpy as np
 
-from app.database import get_all_settings
+from app.database import get_all_settings, update_settings
 from app.models.schemas import TranscribeResponse
 from app.services.audio_service import normalize_audio
 
 logger = logging.getLogger(__name__)
 
+MODEL_REPO_MAP: dict[str, str] = {
+    "small": "Systran/faster-whisper-small",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+}
+
+MODEL_ALLOW_PATTERNS: list[str] = [
+    "config.json",
+    "preprocessor_config.json",
+    "model.bin",
+    "tokenizer.json",
+    "vocabulary.*",
+]
+
+
+def get_hf_cache_dir() -> Path:
+    """Resolve the Hugging Face Hub cache directory."""
+    hub_env = os.environ.get("HF_HUB_CACHE", "").strip()
+    if hub_env:
+        return Path(hub_env)
+    home_env = os.environ.get("HF_HOME", "").strip()
+    if home_env:
+        return Path(home_env) / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def is_model_downloaded(model_name: str) -> bool:
+    """Return True if a faster-whisper model's model.bin exists in local HF cache."""
+    repo_id = MODEL_REPO_MAP.get(model_name)
+    if not repo_id:
+        return False
+    repo_dir = get_hf_cache_dir() / f"models--{repo_id.replace('/', '--')}"
+    snapshots_dir = repo_dir / "snapshots"
+    if not snapshots_dir.is_dir():
+        return False
+    for candidate in snapshots_dir.glob("*/model.bin"):
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def get_downloaded_models_map() -> dict[str, bool]:
+    return {name: is_model_downloaded(name) for name in MODEL_REPO_MAP}
+
 
 def _register_nvidia_dll_dirs() -> None:
-    """Register pip-installed nvidia/*/bin DLL directories on Windows if present."""
+    """Register pip-installed or PyInstaller-bundled nvidia/*/bin DLL directories on Windows."""
     if os.name != "nt":
         return
     try:
+        roots: list[Path] = [Path(sp) for sp in site.getsitepackages()]
+        if getattr(sys, "frozen", False):
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                roots.append(Path(meipass))
+            roots.append(Path(sys.executable).parent)
+
         current_path = os.environ.get("PATH", "")
-        for sp in site.getsitepackages():
-            nvidia_root = Path(sp) / "nvidia"
-            if not nvidia_root.is_dir():
+        candidate_dirs: list[Path] = []
+        for root in roots:
+            if not root.is_dir():
                 continue
-            for bin_dir in nvidia_root.glob("*/bin"):
-                if bin_dir.is_dir():
-                    bin_str = str(bin_dir)
-                    if bin_str not in current_path:
-                        current_path = f"{bin_str};{current_path}"
-                    try:
-                        os.add_dll_directory(bin_str)
-                    except OSError:
-                        pass
+            nvidia_root = root / "nvidia"
+            if nvidia_root.is_dir():
+                candidate_dirs.extend(p for p in nvidia_root.glob("*/bin") if p.is_dir())
+            if getattr(sys, "frozen", False):
+                candidate_dirs.append(root)
+
+        for bin_dir in candidate_dirs:
+            bin_str = str(bin_dir)
+            if bin_str not in current_path:
+                current_path = f"{bin_str};{current_path}"
+            try:
+                os.add_dll_directory(bin_str)
+            except OSError:
+                pass
         os.environ["PATH"] = current_path
     except Exception:
         pass
@@ -71,17 +132,183 @@ class WhisperSTTService:
         self._compute_type: str = ""
         self._loading: bool = False
         self._last_error: str | None = None
+        self._downloading: bool = False
+        self._download_model: str = ""
+        self._download_stage: str = "idle"
+        self._download_progress: float = 0.0
+        self._downloaded_bytes: int = 0
+        self._total_bytes: int = 0
+        self._download_error: str | None = None
 
     def get_status(self) -> dict[str, Any]:
+        downloaded_models = get_downloaded_models_map()
+        configured_model = get_all_settings().get("whisper_model", "large-v3-turbo")
         with self._lock:
+            active_model = self._model_name or configured_model
             return {
-                "model": self._model_name or get_all_settings().get("whisper_model", "small"),
+                "model": active_model,
                 "device": self._device or "unloaded",
                 "compute_type": self._compute_type or "unloaded",
                 "loaded": self._model is not None,
                 "loading": self._loading,
                 "error": self._last_error,
+                "downloaded_models": downloaded_models,
+                "active_model_downloaded": bool(downloaded_models.get(active_model, False)),
+                "downloading": self._downloading,
+                "download_model": self._download_model,
+                "download_stage": self._download_stage,
+                "download_progress": round(self._download_progress, 1),
+                "downloaded_bytes": self._downloaded_bytes,
+                "total_bytes": self._total_bytes,
+                "download_error": self._download_error,
             }
+
+    def reset_download_state(self) -> None:
+        with self._lock:
+            if self._downloading:
+                return
+            self._download_stage = "idle"
+            self._download_progress = 0.0
+            self._downloaded_bytes = 0
+            self._total_bytes = 0
+            self._download_error = None
+            self._download_model = ""
+
+    def start_download_and_apply(self, model_name: str) -> dict[str, Any]:
+        if model_name not in MODEL_REPO_MAP:
+            raise ValueError(f"Model tidak dikenal: {model_name}")
+        with self._lock:
+            if self._downloading:
+                return self._status_snapshot_locked()
+            self._downloading = True
+            self._download_model = model_name
+            self._download_stage = "downloading"
+            self._download_progress = 0.0
+            self._downloaded_bytes = 0
+            self._total_bytes = 0
+            self._download_error = None
+            snapshot = self._status_snapshot_locked()
+
+        worker = threading.Thread(
+            target=self._download_and_apply_worker,
+            args=(model_name,),
+            daemon=True,
+        )
+        worker.start()
+        return snapshot
+
+    def _status_snapshot_locked(self) -> dict[str, Any]:
+        downloaded_models = get_downloaded_models_map()
+        active_model = self._model_name or get_all_settings().get("whisper_model", "large-v3-turbo")
+        return {
+            "model": active_model,
+            "device": self._device or "unloaded",
+            "compute_type": self._compute_type or "unloaded",
+            "loaded": self._model is not None,
+            "loading": self._loading,
+            "error": self._last_error,
+            "downloaded_models": downloaded_models,
+            "active_model_downloaded": bool(downloaded_models.get(active_model, False)),
+            "downloading": self._downloading,
+            "download_model": self._download_model,
+            "download_stage": self._download_stage,
+            "download_progress": round(self._download_progress, 1),
+            "downloaded_bytes": self._downloaded_bytes,
+            "total_bytes": self._total_bytes,
+            "download_error": self._download_error,
+        }
+
+    def _download_and_apply_worker(self, model_name: str) -> None:
+        repo_id = MODEL_REPO_MAP[model_name]
+        try:
+            import huggingface_hub
+            from huggingface_hub import HfApi
+            from huggingface_hub.utils import tqdm as hf_tqdm
+
+            prefetched_total = 0
+            try:
+                info = HfApi().model_info(repo_id, files_metadata=True)
+                for sib in getattr(info, "siblings", []) or []:
+                    fname = str(getattr(sib, "rfilename", "") or "")
+                    size = int(getattr(sib, "size", 0) or 0)
+                    if size > 0 and any(fnmatch.fnmatch(fname, pat) for pat in MODEL_ALLOW_PATTERNS):
+                        prefetched_total += size
+            except Exception as exc:
+                logger.debug("Could not prefetch model metadata for %s: %s", repo_id, exc)
+
+            if prefetched_total > 0:
+                with self._lock:
+                    self._total_bytes = prefetched_total
+
+            service = self
+            bars_lock = threading.Lock()
+            bars: dict[int, list[int]] = {}
+
+            class _ProgressTqdm(hf_tqdm):  # type: ignore[misc,valid-type]
+                def __init__(self, *args: Any, **kwargs: Any) -> None:
+                    self._bar_id = id(self)
+                    self._track = kwargs.get("unit") == "B"
+                    super().__init__(*args, **kwargs)
+                    if self._track:
+                        with bars_lock:
+                            bars[self._bar_id] = [int(self.n or 0), int(self.total or 0)]
+                            self._sync()
+
+                def display(self, msg: str | None = None, pos: int | None = None) -> bool:
+                    return True
+
+                def _sync(self) -> None:
+                    done = sum(v[0] for v in bars.values())
+                    seen_total = sum(v[1] for v in bars.values())
+                    total = max(prefetched_total, seen_total)
+                    pct = min(95.0, (done / total) * 95.0) if total > 0 else 0.0
+                    with service._lock:
+                        service._downloaded_bytes = done
+                        if total > 0:
+                            service._total_bytes = total
+                        service._download_progress = max(service._download_progress, pct)
+
+                def update(self, n: float | None = 1) -> bool | None:
+                    res = super().update(n)
+                    if self._track:
+                        with bars_lock:
+                            bars[self._bar_id] = [int(self.n or 0), int(self.total or 0)]
+                            self._sync()
+                    return res
+
+                def close(self) -> None:
+                    if self._track:
+                        with bars_lock:
+                            bars[self._bar_id] = [int(self.n or 0), int(self.total or 0)]
+                            self._sync()
+                    super().close()
+
+            logger.info("Starting faster-whisper download: %s (%s)", model_name, repo_id)
+            huggingface_hub.snapshot_download(
+                repo_id,
+                allow_patterns=MODEL_ALLOW_PATTERNS,
+                tqdm_class=_ProgressTqdm,
+            )
+
+            with self._lock:
+                self._download_stage = "loading"
+                self._download_progress = max(self._download_progress, 96.0)
+
+            update_settings({"whisper_model": model_name})
+            self._ensure_model(model_name)
+
+            with self._lock:
+                self._downloading = False
+                self._download_stage = "ready"
+                self._download_progress = 100.0
+                self._download_error = None
+            logger.info("faster-whisper model '%s' downloaded & activated.", model_name)
+        except Exception as exc:
+            logger.warning("Model download/activation failed for '%s': %s", model_name, exc)
+            with self._lock:
+                self._downloading = False
+                self._download_stage = "error"
+                self._download_error = str(exc)
 
     def unload(self) -> None:
         with self._lock:
@@ -89,6 +316,7 @@ class WhisperSTTService:
             self._model_name = ""
             self._device = ""
             self._compute_type = ""
+        gc.collect()
 
     def _load_model_locked(self, model_name: str) -> None:
         from faster_whisper import WhisperModel
@@ -148,6 +376,8 @@ class WhisperSTTService:
             with self._lock:
                 from faster_whisper import WhisperModel
 
+                self._model = None
+                gc.collect()
                 self._model = WhisperModel(target_model, device="cpu", compute_type="int8")
                 self._model_name = target_model
                 self._device = "cpu"
@@ -170,7 +400,7 @@ class WhisperSTTService:
         if not self._transcribe_lock.acquire(blocking=False):
             return ""
         try:
-            target_model = model_name or get_all_settings().get("whisper_model", "small")
+            target_model = model_name or get_all_settings().get("whisper_model", "large-v3-turbo")
             lang = _resolve_language(language)
             kwargs: dict[str, Any] = {
                 "beam_size": 1 if fast else 5,
@@ -194,17 +424,24 @@ class WhisperSTTService:
         initial_prompt: str | None = None,
         language: str | None = None,
     ) -> TranscribeResponse:
-        target_model = model_name or get_all_settings().get("whisper_model", "small")
+        target_model = model_name or get_all_settings().get("whisper_model", "large-v3-turbo")
         lang = _resolve_language(language)
         t0 = time.monotonic()
 
+        audio_input: Any = str(audio_path)
         if audio_path.suffix.lower() == ".wav":
             with wave.open(str(audio_path), "rb") as wf:
-                raw_bytes = wf.readframes(wf.getnframes())
-                audio_i16 = np.frombuffer(raw_bytes, dtype=np.int16)
-                audio_input: Any = normalize_audio(audio_i16.astype(np.float32) / 32768.0)
-        else:
-            audio_input = str(audio_path)
+                channels = wf.getnchannels()
+                sampwidth = wf.getsampwidth()
+                framerate = wf.getframerate()
+                if sampwidth == 2 and framerate == 16000 and channels in (1, 2):
+                    raw_bytes = wf.readframes(wf.getnframes())
+                    audio_i16 = np.frombuffer(raw_bytes, dtype=np.int16)
+                    if channels == 2:
+                        audio_f32 = audio_i16.reshape(-1, 2).mean(axis=1).astype(np.float32) / 32768.0
+                    else:
+                        audio_f32 = audio_i16.astype(np.float32) / 32768.0
+                    audio_input = normalize_audio(audio_f32)
 
         kwargs: dict[str, Any] = {
             "beam_size": 5,

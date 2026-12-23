@@ -10,6 +10,7 @@ import type {
   RefineResponse,
   SessionInfo,
   SettingsModel,
+  STTStatusResponse,
   TranscribeResponse,
 } from "./types";
 
@@ -115,5 +116,19 @@ export const api = {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(updates),
+    }),
+
+  sttStatus: () => request<STTStatusResponse>("/stt/status"),
+
+  downloadSttModel: (modelName: "small" | "large-v3-turbo") =>
+    request<STTStatusResponse>("/stt/download", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model_name: modelName }),
+    }),
+
+  dismissSttDownload: () =>
+    request<STTStatusResponse>("/stt/download/dismiss", {
+      method: "POST",
     }),
 };

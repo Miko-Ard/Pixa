@@ -4,17 +4,19 @@ import ctypes
 import ctypes.wintypes
 import logging
 import os
+import socket
 import sys
 import threading
 import time
 import urllib.request
 from pathlib import Path
 
-# Ensure backend package is importable both from source and PyInstaller bundle
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-BACKEND_DIR = PROJECT_ROOT / "backend"
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+# Ensure backend package is importable from source (PyInstaller bundles it directly)
+if not getattr(sys, "frozen", False):
+    PROJECT_ROOT = Path(__file__).resolve().parents[1]
+    BACKEND_DIR = PROJECT_ROOT / "backend"
+    if BACKEND_DIR.is_dir() and str(BACKEND_DIR) not in sys.path:
+        sys.path.insert(0, str(BACKEND_DIR))
 
 # Enable Per-Monitor DPI Awareness V2 BEFORE importing webview/winforms
 from app.services.display_service import ensure_dpi_awareness, list_monitors
@@ -30,6 +32,7 @@ from pynput import keyboard
 from app.config import HOST, PORT
 from app.database import get_all_settings, init_db, update_settings
 from app.main import app as fastapi_app
+from app.services.audio_service import recorder
 
 logger = logging.getLogger("pixa.desktop")
 URL = f"http://{HOST}:{PORT}/"
@@ -56,7 +59,7 @@ class _MARGINS(ctypes.Structure):
 
 
 def create_pixa_icon(size: int = 64) -> Image.Image:
-    """Create a cute Pixa pink flame mascot icon with white capsule eyes."""
+    """Create a sleek obsidian-black Pixa flame mascot icon with white capsule eyes."""
     scale = 4
     hi = size * scale
     img = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
@@ -66,13 +69,13 @@ def create_pixa_icon(size: int = 64) -> Image.Image:
     draw.rounded_rectangle(
         [pad, pad, hi - pad, hi - pad],
         radius=int(hi * 0.26),
-        fill=(255, 245, 250, 255),
-        outline=(255, 194, 224, 255),
+        fill=(244, 245, 248, 255),
+        outline=(212, 216, 224, 255),
         width=max(2, int(hi * 0.03)),
     )
 
-    flame_main = (255, 79, 163, 255)
-    flame_hi = (255, 138, 196, 255)
+    flame_main = (24, 26, 32, 255)
+    flame_hi = (78, 84, 96, 255)
 
     draw.ellipse([int(hi * 0.20), int(hi * 0.36), int(hi * 0.80), int(hi * 0.86)], fill=flame_main)
     draw.polygon(
@@ -199,24 +202,25 @@ class NotchController:
     ) -> None:
         self.window = window
         self._lock = threading.Lock()
-        self.expanded = True
+        self.expanded = False
         self.pinned = pinned
         self.busy = False
-        self.monitor_index = monitor_index
+        self.monitor_index = max(0, int(monitor_index))
         self.dock_side = "left" if dock_side == "left" else "right"
         self.dock_y_percent = max(5, min(95, int(dock_y_percent)))
         self._outside_since: float | None = None
         self._shrink_timer: threading.Timer | None = None
-        self._compute_geometry()
+        with self._lock:
+            self._compute_geometry_locked()
 
-    def _get_right_frame_inset(self) -> int:
-        """Compute invisible DWM frame padding on the right edge (typically 0-8px on Win11)."""
+    def _get_frame_insets(self) -> tuple[int, int]:
+        """Compute invisible DWM frame padding on left & right edges (typically 0-8px on Win11)."""
         if sys.platform != "win32":
-            return 0
+            return 0, 0
         try:
             form = getattr(self.window, "native", None)
             if form is None:
-                return 0
+                return 0, 0
             hwnd = int(form.Handle.ToInt64())
 
             class _RECT(ctypes.Structure):
@@ -235,21 +239,23 @@ class NotchController:
                 hwnd, 9, ctypes.byref(ext_rect), ctypes.sizeof(ext_rect)
             )
             if res == 0:
-                inset = int(win_rect.right - ext_rect.right)
-                if 0 <= inset <= 24:
-                    return inset
+                left_inset = int(ext_rect.left - win_rect.left)
+                right_inset = int(win_rect.right - ext_rect.right)
+                left_inset = left_inset if 0 <= left_inset <= 24 else 0
+                right_inset = right_inset if 0 <= right_inset <= 24 else 0
+                return left_inset, right_inset
         except Exception:
             pass
-        return 0
+        return 0, 0
 
-    def _compute_geometry(self) -> None:
+    def _compute_geometry_locked(self) -> None:
         m = _get_target_monitor(self.monitor_index)
         scale = float(m.get("scale", 1.0) or 1.0)
         self.monitor_left = int(m["left"])
         self.monitor_right = int(m["right"])
         work_top = int(m["work_top"])
         work_h = max(200, int(m["work_bottom"]) - work_top)
-        right_inset = self._get_right_frame_inset()
+        left_inset, right_inset = self._get_frame_insets()
 
         self.exp_w = int(round(LOGICAL_EXPANDED_W * scale))
         self.exp_h = int(round(LOGICAL_EXPANDED_H * scale))
@@ -257,8 +263,8 @@ class NotchController:
         self.col_h = int(round(LOGICAL_COLLAPSED_H * scale))
 
         if self.dock_side == "left":
-            self.exp_x = self.monitor_left
-            self.col_x = self.monitor_left
+            self.exp_x = self.monitor_left - left_inset
+            self.col_x = self.monitor_left - left_inset
         else:
             self.exp_x = self.monitor_right - self.exp_w + right_inset
             self.col_x = self.monitor_right - self.col_w + right_inset
@@ -270,24 +276,52 @@ class NotchController:
         self.col_y = max(work_top, min(work_bottom - self.col_h, anchor_cy - self.col_h // 2))
 
     def apply_geometry(self) -> None:
-        self._compute_geometry()
-        if self.expanded:
-            _set_window_rect(self.window, self.exp_x, self.exp_y, self.exp_w, self.exp_h)
-        else:
-            _set_window_rect(self.window, self.col_x, self.col_y, self.col_w, self.col_h)
+        with self._lock:
+            self._compute_geometry_locked()
+            if self.expanded:
+                rect = (self.exp_x, self.exp_y, self.exp_w, self.exp_h)
+            else:
+                rect = (self.col_x, self.col_y, self.col_w, self.col_h)
+        _set_window_rect(self.window, *rect)
+
+    def set_pinned(self, value: bool) -> None:
+        with self._lock:
+            self.pinned = bool(value)
+            if self.pinned:
+                self._outside_since = None
+
+    def get_pinned(self) -> bool:
+        with self._lock:
+            return self.pinned
+
+    def set_busy(self, value: bool) -> None:
+        with self._lock:
+            self.busy = bool(value)
+            if self.busy:
+                self._outside_since = None
 
     def set_monitor(self, index: int) -> None:
         with self._lock:
             self.monitor_index = max(0, int(index))
             self._outside_since = None
-        self.apply_geometry()
+            self._compute_geometry_locked()
+            if self.expanded:
+                rect = (self.exp_x, self.exp_y, self.exp_w, self.exp_h)
+            else:
+                rect = (self.col_x, self.col_y, self.col_w, self.col_h)
+        _set_window_rect(self.window, *rect)
 
     def set_dock_position(self, side: str, y_percent: int) -> None:
         with self._lock:
             self.dock_side = "left" if side == "left" else "right"
             self.dock_y_percent = max(5, min(95, int(y_percent)))
             self._outside_since = None
-        self.apply_geometry()
+            self._compute_geometry_locked()
+            if self.expanded:
+                rect = (self.exp_x, self.exp_y, self.exp_w, self.exp_h)
+            else:
+                rect = (self.col_x, self.col_y, self.col_w, self.col_h)
+        _set_window_rect(self.window, *rect)
 
     def _emit_state(self, expanded: bool) -> None:
         try:
@@ -298,21 +332,26 @@ class NotchController:
         except Exception as exc:
             logger.debug("Emit notch state failed: %s", exc)
 
-    def _cancel_shrink_timer(self) -> None:
+    def _cancel_shrink_timer_locked(self) -> None:
         if self._shrink_timer is not None:
             self._shrink_timer.cancel()
             self._shrink_timer = None
 
+    def cancel_timers(self) -> None:
+        with self._lock:
+            self._cancel_shrink_timer_locked()
+
     def expand(self) -> None:
         with self._lock:
             self._outside_since = None
-            self._cancel_shrink_timer()
+            self._cancel_shrink_timer_locked()
             if self.expanded:
                 return
             self.expanded = True
+            rect = (self.exp_x, self.exp_y, self.exp_w, self.exp_h)
         try:
             self.window.show()
-            _set_window_rect(self.window, self.exp_x, self.exp_y, self.exp_w, self.exp_h)
+            _set_window_rect(self.window, *rect)
             self._emit_state(True)
         except Exception as exc:
             logger.debug("Notch expand failed: %s", exc)
@@ -321,7 +360,8 @@ class NotchController:
         with self._lock:
             if self.expanded or self.pinned or self.busy:
                 return
-        _set_window_rect(self.window, self.col_x, self.col_y, self.col_w, self.col_h)
+            rect = (self.col_x, self.col_y, self.col_w, self.col_h)
+        _set_window_rect(self.window, *rect)
 
     def collapse(self) -> None:
         with self._lock:
@@ -329,7 +369,7 @@ class NotchController:
                 return
             self.expanded = False
             self._outside_since = None
-            self._cancel_shrink_timer()
+            self._cancel_shrink_timer_locked()
             timer = threading.Timer(COLLAPSE_SHRINK_DELAY_SECONDS, self._finish_collapse_resize)
             timer.daemon = True
             self._shrink_timer = timer
@@ -344,21 +384,22 @@ class NotchController:
             pos = _get_cursor_pos()
             if pos is not None:
                 cx, cy = pos
-                if not self.expanded:
-                    if self.dock_side == "left":
-                        near = (
-                            self.monitor_left - 2 <= cx <= self.monitor_left + self.col_w + 14
-                            and self.col_y <= cy <= self.col_y + self.col_h
-                        )
-                    else:
-                        near = (
-                            self.monitor_right - self.col_w - 14 <= cx <= self.monitor_right + 2
-                            and self.col_y <= cy <= self.col_y + self.col_h
-                        )
-                    if near:
-                        self.expand()
-                else:
-                    if not self.pinned and not self.busy:
+                action: str | None = None
+                with self._lock:
+                    if not self.expanded:
+                        if self.dock_side == "left":
+                            near = (
+                                self.monitor_left - 2 <= cx <= self.monitor_left + self.col_w + 14
+                                and self.col_y <= cy <= self.col_y + self.col_h
+                            )
+                        else:
+                            near = (
+                                self.monitor_right - self.col_w - 14 <= cx <= self.monitor_right + 2
+                                and self.col_y <= cy <= self.col_y + self.col_h
+                            )
+                        if near:
+                            action = "expand"
+                    elif not self.pinned and not self.busy:
                         if self.dock_side == "left":
                             inside = (
                                 self.monitor_left - 2 <= cx <= self.monitor_left + self.exp_w
@@ -376,9 +417,14 @@ class NotchController:
                             if self._outside_since is None:
                                 self._outside_since = now
                             elif (now - self._outside_since) >= COLLAPSE_DELAY_SECONDS:
-                                self.collapse()
+                                action = "collapse"
                     else:
                         self._outside_since = None
+
+                if action == "expand":
+                    self.expand()
+                elif action == "collapse":
+                    self.collapse()
             time.sleep(0.06)
 
 
@@ -391,16 +437,13 @@ class PixaBridge:
         return self.set_pinned(value)
 
     def set_pinned(self, value: bool) -> bool:
-        pinned = bool(value)
-        update_settings({"always_on_top": "true" if pinned else "false"})
         if self._controller_ref:
-            ctrl = self._controller_ref[0]
-            ctrl.pinned = pinned
+            self._controller_ref[0].set_pinned(bool(value))
         return True
 
     def set_busy(self, value: bool) -> bool:
         if self._controller_ref:
-            self._controller_ref[0].busy = bool(value)
+            self._controller_ref[0].set_busy(bool(value))
         return True
 
     def set_expanded(self, value: bool) -> bool:
@@ -413,7 +456,6 @@ class PixaBridge:
 
     def set_monitor(self, index: int) -> bool:
         idx = max(0, int(index))
-        update_settings({"monitor_index": str(idx)})
         if self._controller_ref:
             self._controller_ref[0].set_monitor(idx)
         return True
@@ -421,7 +463,6 @@ class PixaBridge:
     def set_dock_position(self, side: str, y_percent: int) -> bool:
         clean_side = "left" if side == "left" else "right"
         clean_y = max(5, min(95, int(y_percent)))
-        update_settings({"dock_side": clean_side, "dock_y_percent": str(clean_y)})
         if self._controller_ref:
             self._controller_ref[0].set_dock_position(clean_side, clean_y)
         return True
@@ -430,15 +471,42 @@ class PixaBridge:
         self._quit_cb()
 
 
-def _start_backend_server() -> None:
+_INSTANCE_MUTEX_HANDLE = None
+
+
+def _acquire_single_instance_mutex() -> bool:
+    """Prevent launching duplicate Pixa desktop shells on Windows."""
+    global _INSTANCE_MUTEX_HANDLE
+    if sys.platform != "win32":
+        return True
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateMutexW(None, False, "Local\\PixaDesktopAppMutex")
+        if not handle:
+            return True
+        if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            return False
+        _INSTANCE_MUTEX_HANDLE = handle
+        return True
+    except Exception:
+        return True
+
+
+def _is_port_open(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.3)
+        return sock.connect_ex((host, port)) == 0
+
+
+def _create_backend_server() -> uvicorn.Server:
     config = uvicorn.Config(
         fastapi_app,
         host=HOST,
         port=PORT,
         log_level="warning",
     )
-    server = uvicorn.Server(config)
-    server.run()
+    return uvicorn.Server(config)
 
 
 def _wait_for_server(timeout_seconds: float = 12.0) -> bool:
@@ -455,25 +523,39 @@ def _wait_for_server(timeout_seconds: float = 12.0) -> bool:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    if not _acquire_single_instance_mutex():
+        logger.warning("Pixa sudah berjalan. Menutup instance duplikat.")
+        return
+
     init_db()
     settings = get_all_settings()
     pinned = settings.get("always_on_top", "false").lower() == "true"
-    monitor_index = int(settings.get("monitor_index", "0") or "0")
+    monitor_index = max(0, int(settings.get("monitor_index", "0") or "0"))
     dock_side = settings.get("dock_side", "right")
     dock_y_percent = max(5, min(95, int(settings.get("dock_y_percent", "50") or "50")))
 
-    server_thread = threading.Thread(target=_start_backend_server, daemon=True)
-    server_thread.start()
-    _wait_for_server()
+    server_ref: list[uvicorn.Server] = []
+    if not _is_port_open(HOST, PORT):
+        server = _create_backend_server()
+        server_ref.append(server)
+        server_thread = threading.Thread(target=server.run, daemon=True)
+        server_thread.start()
+        _wait_for_server()
+    else:
+        logger.warning("Port %s:%s sudah aktif; memakai server lokal yang sedang berjalan.", HOST, PORT)
 
     m = _get_target_monitor(monitor_index)
     scale = float(m.get("scale", 1.0) or 1.0)
-    exp_w = int(round(LOGICAL_EXPANDED_W * scale))
+    col_w = int(round(LOGICAL_COLLAPSED_W * scale))
+    col_h = int(round(LOGICAL_COLLAPSED_H * scale))
     exp_h = int(round(LOGICAL_EXPANDED_H * scale))
-    start_x = int(m["left"]) if dock_side == "left" else int(m["right"]) - exp_w
+    start_x = int(m["left"]) if dock_side == "left" else int(m["right"]) - col_w
     work_top = int(m["work_top"])
-    work_h = max(200, int(m["work_bottom"]) - work_top)
-    start_y = work_top + int(round(max(0, work_h - exp_h) * (dock_y_percent / 100.0)))
+    work_bottom = int(m["work_bottom"])
+    work_h = max(200, work_bottom - work_top)
+    exp_y = work_top + int(round(max(0, work_h - exp_h) * (dock_y_percent / 100.0)))
+    anchor_cy = exp_y + exp_h // 2
+    start_y = max(work_top, min(work_bottom - col_h, anchor_cy - col_h // 2))
 
     controller_ref: list[NotchController] = []
     stop_event = threading.Event()
@@ -482,6 +564,17 @@ def main() -> None:
     def quit_app(icon=None, _item=None) -> None:  # noqa: ANN001
         quitting["value"] = True
         stop_event.set()
+        if server_ref:
+            server_ref[0].should_exit = True
+        try:
+            recorder.abort()
+        except Exception:
+            pass
+        if controller_ref:
+            try:
+                controller_ref[0].cancel_timers()
+            except Exception:
+                pass
         try:
             hotkey_listener.stop()
         except Exception:
@@ -503,8 +596,8 @@ def main() -> None:
     window = webview.create_window(
         title="Pixa",
         url=URL,
-        width=exp_w,
-        height=exp_h,
+        width=col_w,
+        height=col_h,
         x=start_x,
         y=start_y,
         frameless=True,
@@ -552,7 +645,13 @@ def main() -> None:
             logger.debug("Hotkey dispatch error: %s", exc)
 
     def toggle_pin(_icon=None, _item=None) -> None:  # noqa: ANN001
-        bridge.set_pinned(not controller.pinned)
+        new_val = not controller.get_pinned()
+        controller.set_pinned(new_val)
+        update_settings({"always_on_top": "true" if new_val else "false"})
+        try:
+            window.evaluate_js("window.dispatchEvent(new CustomEvent('pixa:settings-changed'));")
+        except Exception as exc:
+            logger.debug("Settings changed event error: %s", exc)
 
     tray_icon = pystray.Icon(
         "pixa",

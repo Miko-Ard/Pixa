@@ -114,7 +114,7 @@ def get_cached_snapshot(session_id: str) -> ContextSnapshotResponse:
     transcript_path = get_transcript_path(session_id)
     cache = get_session_cache(session_id)
     all_msgs = parse_transcript(transcript_path, after_step_index=-1) if transcript_path.is_file() else []
-    recent_msgs = extract_recent_raw_messages(transcript_path, count=2) if transcript_path.is_file() else []
+    recent_msgs = all_msgs[-2:]
 
     last_synced = int(cache["last_synced_msg_id"]) if cache else -1
     summary = str(cache.get("context_summary") or "") if cache else ""

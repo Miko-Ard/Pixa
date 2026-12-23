@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, Copy, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, Download, Loader2, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { CustomSelect } from "./CustomSelect";
 import { PixaMascot } from "./PixaMascot";
 import { MASCOT_PRESETS, deriveMascotPalette } from "../utils/colorTheme";
+import { desktopBridge } from "../utils/desktopBridge";
 import type {
   AudioDevice,
   ContextSnapshotResponse,
@@ -15,10 +16,15 @@ import type {
   MonitorInfo,
   SessionInfo,
   SettingsModel,
+  STTStatusResponse,
 } from "../types";
 
 interface SettingsViewProps {
   settings: SettingsModel;
+  initialTab?: SettingsTab;
+  sttStatus: STTStatusResponse | null;
+  onDownloadModel: (modelName: "small" | "large-v3-turbo") => void;
+  onReplayOnboarding: () => void;
   sessions: SessionInfo[];
   selectedSessionId: string;
   onSelectSession: (id: string) => void;
@@ -62,6 +68,10 @@ const EXPRESSION_TESTS: { value: MascotExpression; label: string }[] = [
 
 export function SettingsView({
   settings,
+  initialTab = "maskot",
+  sttStatus,
+  onDownloadModel,
+  onReplayOnboarding,
   sessions,
   selectedSessionId,
   onSelectSession,
@@ -79,13 +89,24 @@ export function SettingsView({
   onUpdateSettings,
   onBack,
 }: SettingsViewProps) {
-  const [tab, setTab] = useState<SettingsTab>("maskot");
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [devices, setDevices] = useState<AudioDevice[]>([]);
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [forcedExpr, setForcedExpr] = useState<MascotExpression | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
   const palette = deriveMascotPalette(settings.mascot_color, settings.theme);
+  const isSelectedModelDownloaded = Boolean(
+    sttStatus?.downloaded_models?.[settings.whisper_model]
+  );
+  const isSelectedModelLoaded = Boolean(
+    sttStatus?.loaded && sttStatus.model === settings.whisper_model
+  );
+  const modelSizeHint = settings.whisper_model === "small" ? "~484 MB" : "~1.6 GB";
 
   useEffect(() => {
     api
@@ -360,7 +381,7 @@ export function SettingsView({
                   className={`seg-btn ${settings.dock_side === "left" ? "active" : ""}`}
                   onClick={() => {
                     onUpdateSettings({ dock_side: "left" });
-                    window.pywebview?.api?.set_dock_position?.("left", yPercent);
+                    desktopBridge.setDockPosition("left", yPercent);
                   }}
                 >
                   Kiri
@@ -370,7 +391,7 @@ export function SettingsView({
                   className={`seg-btn ${settings.dock_side === "right" ? "active" : ""}`}
                   onClick={() => {
                     onUpdateSettings({ dock_side: "right" });
-                    window.pywebview?.api?.set_dock_position?.("right", yPercent);
+                    desktopBridge.setDockPosition("right", yPercent);
                   }}
                 >
                   Kanan
@@ -396,7 +417,7 @@ export function SettingsView({
                 onChange={(e) => {
                   const nextY = parseInt(e.target.value, 10) || 50;
                   onUpdateSettings({ dock_y_percent: nextY });
-                  window.pywebview?.api?.set_dock_position?.(settings.dock_side, nextY);
+                  desktopBridge.setDockPosition(settings.dock_side, nextY);
                 }}
               />
               <div className="slider-labels">
@@ -416,7 +437,7 @@ export function SettingsView({
                   onChange={(val) => {
                     const idx = parseInt(val, 10) || 0;
                     onUpdateSettings({ monitor_index: idx });
-                    window.pywebview?.api?.set_monitor?.(idx);
+                    desktopBridge.setMonitor(idx);
                   }}
                 />
               </section>
@@ -447,6 +468,17 @@ export function SettingsView({
                 <span className={`ios-switch ${settings.auto_startup ? "checked" : ""}`} />
               </button>
             </section>
+
+            <div className="settings-divider" />
+
+            <button
+              type="button"
+              className="replay-onboarding-btn"
+              onClick={onReplayOnboarding}
+            >
+              <RotateCcw size={13} />
+              Lihat Tutorial Awal
+            </button>
           </>
         )}
 
@@ -562,6 +594,52 @@ export function SettingsView({
                   })
                 }
               />
+
+              <div className="model-status-card">
+                <div className="model-status-info">
+                  <span
+                    className={`model-status-dot ${isSelectedModelDownloaded ? "is-ready" : "is-missing"}`}
+                  />
+                  <div className="model-status-text">
+                    <strong>
+                      {isSelectedModelDownloaded ? "Tersedia offline" : "Belum diunduh"}
+                    </strong>
+                    <span>
+                      {isSelectedModelDownloaded
+                        ? isSelectedModelLoaded
+                          ? `Aktif · ${sttStatus?.device?.toUpperCase() || "READY"}`
+                          : `${settings.whisper_model} siap dimuat`
+                        : `${settings.whisper_model} · ${modelSizeHint} (unduh sekali)`}
+                    </span>
+                  </div>
+                </div>
+
+                {!isSelectedModelDownloaded ? (
+                  <button
+                    type="button"
+                    className="model-download-btn"
+                    disabled={Boolean(sttStatus?.downloading)}
+                    onClick={() => onDownloadModel(settings.whisper_model)}
+                  >
+                    <Download size={12} />
+                    Unduh &amp; Aktifkan
+                  </button>
+                ) : !isSelectedModelLoaded ? (
+                  <button
+                    type="button"
+                    className="mini-chip-btn"
+                    disabled={Boolean(sttStatus?.downloading)}
+                    onClick={() => onDownloadModel(settings.whisper_model)}
+                  >
+                    Aktifkan
+                  </button>
+                ) : (
+                  <span className="model-active-badge">
+                    <Check size={11} />
+                    Aktif
+                  </span>
+                )}
+              </div>
             </section>
 
             <div className="settings-divider" />

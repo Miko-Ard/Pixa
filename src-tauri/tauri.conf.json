@@ -12,13 +12,15 @@
   "app": {
     "windows": [
       {
-        "title": "Pixa — Voice to Prompt",
-        "width": 460,
-        "height": 720,
-        "minWidth": 380,
-        "minHeight": 560,
+        "title": "Pixa",
+        "width": 412,
+        "height": 656,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
         "alwaysOnTop": true,
-        "resizable": true
+        "resizable": false,
+        "skipTaskbar": true
       }
     ],
     "security": {

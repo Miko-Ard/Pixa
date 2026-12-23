@@ -3,9 +3,12 @@ import { api } from "./api";
 import { CommandEditor } from "./components/CommandEditor";
 import { FloatingDock } from "./components/FloatingDock";
 import { HeroCard } from "./components/HeroCard";
+import { ModelDownloadOverlay } from "./components/ModelDownloadOverlay";
 import { ConcaveCorner } from "./components/NotchFillets";
+import { OnboardingOverlay } from "./components/OnboardingOverlay";
 import { PixaMascot } from "./components/PixaMascot";
 import { SettingsView } from "./components/SettingsView";
+import { desktopBridge } from "./utils/desktopBridge";
 import type {
   ContextSnapshotResponse,
   HistoryItem,
@@ -13,21 +16,11 @@ import type {
   PromptStyleType,
   SessionInfo,
   SettingsModel,
+  STTStatusResponse,
 } from "./types";
 
 declare global {
   interface Window {
-    pywebview?: {
-      api?: {
-        set_always_on_top?: (value: boolean) => void;
-        set_pinned?: (value: boolean) => void;
-        set_busy?: (value: boolean) => void;
-        set_expanded?: (value: boolean) => void;
-        set_monitor?: (index: number) => void;
-        set_dock_position?: (side: string, yPercent: number) => void;
-        quit_app?: () => void;
-      };
-    };
     SpeechRecognition?: any;
     webkitSpeechRecognition?: any;
   }
@@ -41,11 +34,11 @@ const DEFAULT_SETTINGS: SettingsModel = {
   auto_refine: true,
   prompt_style: "singkat",
   hotkey: "ctrl+shift+space",
-  always_on_top: true,
+  always_on_top: false,
   default_model: "",
   use_vocab_hints: true,
-  theme: "light",
-  mascot_color: "#FF4FA3",
+  theme: "dark",
+  mascot_color: "#000000",
   mascot_eye_style: "kapsul",
   mascot_type: "api",
   ui_style: "default",
@@ -53,17 +46,22 @@ const DEFAULT_SETTINGS: SettingsModel = {
   dock_y_percent: 50,
   auto_startup: false,
   monitor_index: 0,
+  onboarding_completed: false,
 };
 
 export default function App() {
   const [view, setView] = useState<"main" | "settings">("main");
-  const [expanded, setExpanded] = useState(true);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<"maskot" | "tampilan" | "ai">("maskot");
+  const [expanded, setExpanded] = useState(false);
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState("");
   const [selectedModelId, setSelectedModelId] = useState("");
   const [settings, setSettings] = useState<SettingsModel>(DEFAULT_SETTINGS);
+  const [sttStatus, setSttStatus] = useState<STTStatusResponse | null>(null);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [downloadOverlayVisible, setDownloadOverlayVisible] = useState(false);
 
   const [snapshot, setSnapshot] = useState<ContextSnapshotResponse | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -139,9 +137,11 @@ export default function App() {
       transcribing ||
       refining ||
       view === "settings" ||
+      showOnboarding ||
+      downloadOverlayVisible ||
       (editorFocused && recentlyTyped);
-    window.pywebview?.api?.set_busy?.(busy);
-  }, [recording, transcribing, refining, editorFocused, view]);
+    desktopBridge.setBusy(busy);
+  }, [recording, transcribing, refining, editorFocused, view, showOnboarding, downloadOverlayVisible]);
 
   // Allow Esc key to return from Settings to Main view
   useEffect(() => {
@@ -172,8 +172,18 @@ export default function App() {
         }
       }
     };
+    const onSettingsChanged = () => {
+      void api
+        .getSettings()
+        .then((loaded) => setSettings(loaded))
+        .catch(() => {});
+    };
     window.addEventListener("pixa:notch-state", onNotchState);
-    return () => window.removeEventListener("pixa:notch-state", onNotchState);
+    window.addEventListener("pixa:settings-changed", onSettingsChanged);
+    return () => {
+      window.removeEventListener("pixa:notch-state", onNotchState);
+      window.removeEventListener("pixa:settings-changed", onSettingsChanged);
+    };
   }, []);
 
   const refreshSessions = useCallback(async (autoSelectFirst = false) => {
@@ -201,29 +211,168 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const boot = async () => {
-      try {
-        const [loadedSettings, loadedModels] = await Promise.all([
-          api.getSettings(),
-          api.listModels(false),
-        ]);
-        setSettings(loadedSettings);
-        setModels(loadedModels);
+      let loaded = false;
+      for (let attempt = 0; attempt < 10 && !cancelled; attempt++) {
+        try {
+          const [loadedSettings, loadedModels, loadedStt] = await Promise.all([
+            api.getSettings(),
+            api.listModels(false),
+            api.sttStatus().catch(() => null),
+          ]);
+          if (cancelled) return;
+          setSettings(loadedSettings);
+          setModels(loadedModels);
+          setError(null);
+          if (loadedStt) {
+            setSttStatus(loadedStt);
+            if (loadedStt.downloading || loadedStt.download_stage === "loading") {
+              setDownloadOverlayVisible(true);
+            }
+          }
+          if (!loadedSettings.onboarding_completed) {
+            setShowOnboarding(true);
+            setExpanded(true);
+            desktopBridge.setExpanded(true);
+          }
 
-        const defaultModel =
-          loadedSettings.default_model ||
-          loadedModels.find((m) => m.id === "gemini-4-hydrogen-low")?.id ||
-          loadedModels[0]?.id ||
-          "gemini-4-hydrogen-low";
-        setSelectedModelId(defaultModel);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Backend Pixa belum terhubung.");
+          const defaultModel =
+            loadedSettings.default_model ||
+            loadedModels.find((m) => m.id === "gemini-4-hydrogen-low")?.id ||
+            loadedModels[0]?.id ||
+            "gemini-4-hydrogen-low";
+          setSelectedModelId(defaultModel);
+          loaded = true;
+          break;
+        } catch {
+          if (attempt < 9) {
+            await new Promise((r) => window.setTimeout(r, 400));
+          }
+        }
       }
-      await refreshSessions(true);
-      await loadHistory();
+      if (!loaded && !cancelled) {
+        setError("Backend Pixa belum terhubung.");
+      }
+      if (!cancelled) {
+        await refreshSessions(true);
+        await loadHistory();
+      }
     };
     void boot();
+    return () => {
+      cancelled = true;
+    };
   }, [refreshSessions, loadHistory]);
+
+  const finishOnboarding = useCallback(async (goToDownload: boolean) => {
+    setShowOnboarding(false);
+    setSettings((prev) => ({ ...prev, onboarding_completed: true }));
+    try {
+      await api.updateSettings({ onboarding_completed: true });
+    } catch {
+      // non-fatal
+    }
+    if (goToDownload) {
+      setSettingsInitialTab("ai");
+      setView("settings");
+    }
+  }, []);
+
+  const handleStartModelDownload = useCallback(
+    async (modelName: "small" | "large-v3-turbo") => {
+      setError(null);
+      setDownloadOverlayVisible(true);
+      setSttStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              downloading: true,
+              download_model: modelName,
+              download_stage: "downloading",
+              download_progress: 0,
+              downloaded_bytes: 0,
+              download_error: null,
+            }
+          : {
+              model: modelName,
+              device: "unloaded",
+              compute_type: "unloaded",
+              loaded: false,
+              loading: false,
+              downloaded_models: {},
+              active_model_downloaded: false,
+              downloading: true,
+              download_model: modelName,
+              download_stage: "downloading",
+              download_progress: 0,
+              downloaded_bytes: 0,
+              total_bytes: 0,
+              download_error: null,
+            }
+      );
+      try {
+        const status = await api.downloadSttModel(modelName);
+        setSttStatus(status);
+      } catch (err) {
+        setSttStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                downloading: false,
+                download_stage: "error",
+                download_error: err instanceof Error ? err.message : "Gagal memulai unduhan model.",
+              }
+            : null
+        );
+      }
+    },
+    []
+  );
+
+  // Poll /stt/status while downloading or activating model
+  useEffect(() => {
+    const active =
+      downloadOverlayVisible &&
+      (sttStatus?.downloading ||
+        sttStatus?.download_stage === "downloading" ||
+        sttStatus?.download_stage === "loading");
+    if (!active) return;
+
+    let cancelled = false;
+    let readyTimer: number | undefined;
+
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await api.sttStatus();
+        if (cancelled) return;
+        setSttStatus(next);
+        if (next.download_stage === "ready" && !next.downloading) {
+          window.clearInterval(timer);
+          try {
+            const refreshed = await api.getSettings();
+            if (!cancelled) setSettings(refreshed);
+          } catch {
+            // non-fatal
+          }
+          readyTimer = window.setTimeout(() => {
+            if (cancelled) return;
+            setDownloadOverlayVisible(false);
+            setView("main");
+            void api.dismissSttDownload().catch(() => {});
+          }, 950);
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      if (readyTimer !== undefined) window.clearTimeout(readyTimer);
+    };
+  }, [downloadOverlayVisible, sttStatus?.downloading, sttStatus?.download_stage]);
 
   useEffect(() => {
     if (!selectedSessionId) {
@@ -302,6 +451,16 @@ export default function App() {
       audioCtxRef.current = null;
     }
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      cleanupWebSpeechAudio();
+    };
+  }, [cleanupWebSpeechAudio]);
 
   const handleToggleRecord = useCallback(async () => {
     if (transcribingRef.current) return;
@@ -422,6 +581,14 @@ export default function App() {
     }
 
     if (!recordingRef.current) {
+      if (
+        sttStatus &&
+        !sttStatus.downloaded_models?.[settings.whisper_model] &&
+        !sttStatus.active_model_downloaded
+      ) {
+        void handleStartModelDownload(settings.whisper_model);
+        return;
+      }
       try {
         await api.audioStart();
         recordSeqRef.current += 1;
@@ -459,6 +626,8 @@ export default function App() {
     settings.language,
     settings.whisper_model,
     settings.auto_refine,
+    sttStatus,
+    handleStartModelDownload,
     handleRefine,
     cleanupWebSpeechAudio,
   ]);
@@ -512,8 +681,7 @@ export default function App() {
   const handleUpdateSettings = async (updates: Partial<SettingsModel>) => {
     setSettings((prev) => ({ ...prev, ...updates }));
     if (updates.always_on_top !== undefined) {
-      window.pywebview?.api?.set_pinned?.(updates.always_on_top);
-      window.pywebview?.api?.set_always_on_top?.(updates.always_on_top);
+      desktopBridge.setPinned(updates.always_on_top);
     }
     // Debounce frequent saves (color picker drag / vertical slider drag) so backend isn't spammed
     pendingUpdatesRef.current = { ...pendingUpdatesRef.current, ...updates };
@@ -559,11 +727,7 @@ export default function App() {
 
   const isLeft = settings.dock_side === "left";
   const glassRimStroke =
-    settings.ui_style === "liquid_glass"
-      ? settings.theme === "dark"
-        ? "rgba(255, 255, 255, 0.30)"
-        : "rgba(255, 255, 255, 0.72)"
-      : undefined;
+    settings.ui_style === "liquid_glass" ? "var(--border-strong)" : undefined;
 
   // Unified DOM notch morph for buttery-smooth Nusa-style expand/collapse
   return (
@@ -575,7 +739,7 @@ export default function App() {
             !expanded
               ? () => {
                   setExpanded(true);
-                  window.pywebview?.api?.set_expanded?.(true);
+                  desktopBridge.setExpanded(true);
                 }
               : undefined
           }
@@ -604,83 +768,116 @@ export default function App() {
                 />
               </div>
             ) : (
-              <div className="notch-expanded-content">
-                {view === "settings" ? (
-                  <SettingsView
+              <>
+                <div
+                  className={`notch-expanded-content ${showOnboarding || downloadOverlayVisible ? "is-blurred" : ""}`}
+                >
+                  {view === "settings" ? (
+                    <SettingsView
+                      settings={settings}
+                      initialTab={settingsInitialTab}
+                      sttStatus={sttStatus}
+                      onDownloadModel={(modelName) => void handleStartModelDownload(modelName)}
+                      onReplayOnboarding={() => setShowOnboarding(true)}
+                      sessions={sessions}
+                      selectedSessionId={selectedSessionId}
+                      onSelectSession={setSelectedSessionId}
+                      onRefreshSessions={() => void refreshSessions(false)}
+                      loadingSessions={loadingSessions}
+                      models={models}
+                      selectedModelId={selectedModelId}
+                      onSelectModel={handleSelectModel}
+                      snapshot={snapshot}
+                      syncing={syncing}
+                      onSyncContext={(forceFull) => void handleSyncContext(forceFull)}
+                      history={history}
+                      onLoadHistoryItem={(item) => {
+                        setCommandText(item.refined_prompt);
+                        setRawBackup(item.raw_transcript || null);
+                        setView("main");
+                      }}
+                      onDeleteHistoryItem={(id) => {
+                        void api.deleteHistory(id).then(() => loadHistory());
+                      }}
+                      onUpdateSettings={(u) => void handleUpdateSettings(u)}
+                      onBack={() => setView("main")}
+                    />
+                  ) : (
+                    <>
+                      <HeroCard
+                        contextTitle={contextTitle}
+                        modelName={modelName}
+                        style={settings.prompt_style}
+                        onSelectStyle={handleSelectStyle}
+                        onOpenSettings={() => {
+                          setSettingsInitialTab("maskot");
+                          setView("settings");
+                        }}
+                        mascotType={settings.mascot_type}
+                        mascotColor={settings.mascot_color}
+                        mascotEyeStyle={settings.mascot_eye_style}
+                        theme={settings.theme}
+                        mascotState={mascotState}
+                        rmsLevel={latestRms}
+                      />
+
+                      <CommandEditor
+                        value={commandText}
+                        onChange={(val) => {
+                          lastTypingAtRef.current = Date.now();
+                          setCommandText(val);
+                        }}
+                        shimmering={refining || transcribing}
+                        error={error}
+                        onDismissError={() => setError(null)}
+                        canRestoreRaw={Boolean(rawBackup && rawBackup !== commandText && !refining)}
+                        onRestoreRaw={() => {
+                          if (rawBackup !== null) {
+                            setCommandText(rawBackup);
+                            setRawBackup(null);
+                          }
+                        }}
+                        onFocusChange={setEditorFocused}
+                      />
+
+                      <FloatingDock
+                        recording={recording}
+                        transcribing={transcribing}
+                        refining={refining}
+                        durationSeconds={durationSeconds}
+                        levels={levels}
+                        copied={copied}
+                        hasText={Boolean(commandText.trim())}
+                        onRefine={() => void handleRefine()}
+                        onToggleRecord={() => void handleToggleRecord()}
+                        onCopy={() => void handleCopy()}
+                      />
+                    </>
+                  )}
+                </div>
+
+                {showOnboarding && !downloadOverlayVisible && (
+                  <OnboardingOverlay
                     settings={settings}
-                    sessions={sessions}
-                    selectedSessionId={selectedSessionId}
-                    onSelectSession={setSelectedSessionId}
-                    onRefreshSessions={() => void refreshSessions(false)}
-                    loadingSessions={loadingSessions}
-                    models={models}
-                    selectedModelId={selectedModelId}
-                    onSelectModel={handleSelectModel}
-                    snapshot={snapshot}
-                    syncing={syncing}
-                    onSyncContext={(forceFull) => void handleSyncContext(forceFull)}
-                    history={history}
-                    onLoadHistoryItem={(item) => {
-                      setCommandText(item.refined_prompt);
-                      setRawBackup(item.raw_transcript || null);
-                      setView("main");
-                    }}
-                    onDeleteHistoryItem={(id) => {
-                      void api.deleteHistory(id).then(() => loadHistory());
-                    }}
-                    onUpdateSettings={(u) => void handleUpdateSettings(u)}
-                    onBack={() => setView("main")}
+                    sttStatus={sttStatus}
+                    onSkip={() => void finishOnboarding(false)}
+                    onComplete={() => void finishOnboarding(false)}
+                    onGoToModelDownload={() => void finishOnboarding(true)}
                   />
-                ) : (
-                  <>
-                    <HeroCard
-                      contextTitle={contextTitle}
-                      modelName={modelName}
-                      style={settings.prompt_style}
-                      onSelectStyle={handleSelectStyle}
-                      onOpenSettings={() => setView("settings")}
-                      mascotType={settings.mascot_type}
-                      mascotColor={settings.mascot_color}
-                      mascotEyeStyle={settings.mascot_eye_style}
-                      theme={settings.theme}
-                      mascotState={mascotState}
-                      rmsLevel={latestRms}
-                    />
-
-                    <CommandEditor
-                      value={commandText}
-                      onChange={(val) => {
-                        lastTypingAtRef.current = Date.now();
-                        setCommandText(val);
-                      }}
-                      shimmering={refining || transcribing}
-                      error={error}
-                      onDismissError={() => setError(null)}
-                      canRestoreRaw={Boolean(rawBackup && rawBackup !== commandText && !refining)}
-                      onRestoreRaw={() => {
-                        if (rawBackup !== null) {
-                          setCommandText(rawBackup);
-                          setRawBackup(null);
-                        }
-                      }}
-                      onFocusChange={setEditorFocused}
-                    />
-
-                    <FloatingDock
-                      recording={recording}
-                      transcribing={transcribing}
-                      refining={refining}
-                      durationSeconds={durationSeconds}
-                      levels={levels}
-                      copied={copied}
-                      hasText={Boolean(commandText.trim())}
-                      onRefine={() => void handleRefine()}
-                      onToggleRecord={() => void handleToggleRecord()}
-                      onCopy={() => void handleCopy()}
-                    />
-                  </>
                 )}
-              </div>
+
+                {downloadOverlayVisible && sttStatus && (
+                  <ModelDownloadOverlay
+                    settings={settings}
+                    sttStatus={sttStatus}
+                    onRetry={(modelName) => void handleStartModelDownload(modelName)}
+                    onDismiss={() => {
+                      setDownloadOverlayVisible(false);
+                      void api.dismissSttDownload().catch(() => {});
+                    }}
+                  />
+                )}
+              </>
             )}
           </div>
 

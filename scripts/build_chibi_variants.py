@@ -16,6 +16,7 @@ ART_DIR = Path(r"C:\Users\caryt\.gemini\antigravity-cli\brain\ed464f3f-3945-4e8d
 VALIDATION_SHEET = ART_DIR / "chibi_variants_validation.png"
 
 PRESETS = [
+    ("chibi-black.webp", "Obsidian #000000", (0x00, 0x00, 0x00)),
     ("chibi-coral.webp", "Coral #FF6B3D", (0xFF, 0x6B, 0x3D)),
     ("chibi-pink.webp", "Pink #FF4FA3", (0xFF, 0x4F, 0xA3)),
     ("chibi-sky.webp", "Sky #38A1FF", (0x38, 0xA1, 0xFF)),
@@ -86,9 +87,13 @@ def recolor_oklch(base_rgba: np.ndarray, target_rgb_u8: tuple[int, int, int]) ->
 
     dL = L - L_ref
     if L_tgt < 0.42:
-        # Midnight / dark vinyl: boost contrast slightly so highlights & AO pop on dark UI
-        L_new = np.clip(L_tgt + 0.05 + dL * 1.25, 0.07, 0.86)
-        C_new = np.clip(C * (C_tgt / C_ref) * 0.95, 0.0, 0.14)
+        # Sculpted obsidian / midnight dark vinyl curve: crisp highlights, bangs, AO & zero tint when neutral
+        base_L = max(0.24, L_tgt + 0.05)
+        L_new = np.clip(base_L + dL * 2.1, 0.11, 0.88)
+        if C_tgt < 1e-4:
+            C_new = np.zeros_like(C)
+        else:
+            C_new = np.clip(C * (C_tgt / C_ref) * 0.95, 0.0, 0.14)
     else:
         L_new = np.clip(L_tgt + dL * 0.95, 0.06, 0.96)
         C_new = np.clip(C * (C_tgt / C_ref), 0.0, 0.34)

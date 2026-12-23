@@ -155,7 +155,7 @@ input {
 button:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid #ff4fa3;
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 
@@ -188,9 +188,11 @@ textarea:focus-visible {
   align-items: flex-end;
   background: transparent;
   transform-origin: right center;
+  will-change: width, height;
+  contain: layout style;
   transition:
-    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    height 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .notch-morph.is-expanded {
@@ -1094,8 +1096,8 @@ textarea:focus-visible {
 
 .color-swatches {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 7px;
 }
 
 .color-swatch {
@@ -1640,4 +1642,433 @@ textarea:focus-visible {
   padding: 8px 10px;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* ==========================================================================
+   Onboarding Tutorial & Model Download Blur Overlay (Light / Dark / Liquid Glass)
+   ========================================================================== */
+.notch-expanded-content {
+  transition:
+    filter 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.notch-expanded-content.is-blurred {
+  filter: blur(8px) saturate(110%);
+  transform: scale(0.985);
+  pointer-events: none;
+  user-select: none;
+}
+
+.pixa-overlay-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(10, 12, 18, 0.24);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: overlay-fade-in 180ms ease;
+}
+
+[data-theme="dark"] .pixa-overlay-backdrop {
+  background: rgba(3, 4, 8, 0.56);
+}
+
+.pixa-overlay-backdrop.is-download {
+  z-index: 55;
+}
+
+@keyframes overlay-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.onboarding-card,
+.download-card {
+  width: 100%;
+  background: var(--bg-notch);
+  border: 1px solid var(--border-strong);
+  border-radius: 26px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 22px 52px rgba(0, 0, 0, 0.28);
+  animation: overlay-card-pop 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-ui-style="liquid_glass"] .onboarding-card,
+[data-ui-style="liquid_glass"] .download-card {
+  background: var(--notch-glass-sheen), var(--bg-notch);
+  backdrop-filter: var(--notch-glass-filter);
+  -webkit-backdrop-filter: var(--notch-glass-filter);
+  box-shadow: var(--glass-btn-rim);
+}
+
+@keyframes overlay-card-pop {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.onboarding-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.onboarding-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.onboarding-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease;
+}
+
+.onboarding-dot.is-done {
+  background: #10b981;
+}
+
+.onboarding-dot.is-active {
+  width: 20px;
+  background: var(--btn-dark-bg);
+}
+
+.onboarding-skip-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.onboarding-skip-btn:hover {
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+
+.onboarding-hero {
+  position: relative;
+  border-radius: 20px;
+  padding: 18px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background:
+    radial-gradient(circle at 18% 20%, var(--preview-1), transparent 60%),
+    radial-gradient(circle at 86% 82%, var(--preview-2), transparent 64%),
+    radial-gradient(circle at 60% 10%, var(--preview-3), transparent 58%),
+    var(--preview-base);
+  border: 1px solid var(--border-subtle);
+}
+
+.onboarding-hero.is-compact {
+  padding: 16px 14px 12px;
+}
+
+.onboarding-step-pill,
+.download-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: var(--bg-notch);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+}
+
+.onboarding-body,
+.download-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+}
+
+.onboarding-title {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.onboarding-desc {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.onboarding-model-note {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+
+.onboarding-model-note.is-ready {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.onboarding-model-note.is-ready svg {
+  color: #10b981;
+  flex-shrink: 0;
+}
+
+.onboarding-model-note.is-missing svg {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.onboarding-final-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.onboarding-btn-primary,
+.onboarding-btn-secondary {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 120ms ease, filter 140ms ease, background 140ms ease;
+}
+
+.onboarding-btn-primary {
+  border: none;
+  background: var(--btn-dark-bg);
+  color: var(--btn-dark-ink);
+}
+
+.onboarding-btn-secondary {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+
+.onboarding-btn-primary:hover,
+.onboarding-btn-secondary:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+}
+
+/* Progress Bar inside ModelDownloadOverlay */
+.download-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 6px;
+}
+
+.download-progress-track {
+  width: 100%;
+  height: 9px;
+  border-radius: 99px;
+  background: var(--toggle-off);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.download-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--btn-dark-bg) 0%, #10b981 100%);
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.download-progress-fill.is-ready {
+  background: #10b981;
+}
+
+.download-progress-fill.is-indeterminate {
+  width: 42% !important;
+  animation: download-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes download-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(250%); }
+}
+
+.download-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.download-pct {
+  color: var(--text-primary);
+  font-weight: 800;
+}
+
+.download-error-box {
+  margin-top: 4px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: #dc2626;
+  font-size: 11.5px;
+  text-align: left;
+  word-break: break-word;
+}
+
+/* Settings -> AI & Suara -> Model Status & Download Card */
+.model-status-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.model-status-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.model-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  flex-shrink: 0;
+  background: #f59e0b;
+}
+
+.model-status-dot.is-ready {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+.model-status-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.model-status-text strong {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.model-status-text span {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.model-download-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  background: var(--btn-dark-bg);
+  color: var(--btn-dark-ink);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 120ms ease, filter 140ms ease;
+}
+
+.model-download-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
+.model-download-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.model-active-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.replay-onboarding-btn {
+  width: 100%;
+  height: 34px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.replay-onboarding-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
 }

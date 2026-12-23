@@ -102,6 +102,7 @@ export interface SettingsModel {
   dock_y_percent: number;
   auto_startup: boolean;
   monitor_index: number;
+  onboarding_completed: boolean;
 }
 
 export interface AudioDevice {
@@ -121,16 +122,29 @@ export interface MonitorInfo {
   is_primary: boolean;
 }
 
+export type STTDownloadStage = "idle" | "downloading" | "loading" | "ready" | "error";
+
+export interface STTStatusResponse {
+  model: string;
+  device: string;
+  compute_type: string;
+  loaded: boolean;
+  loading: boolean;
+  error?: string | null;
+  downloaded_models: Record<string, boolean>;
+  active_model_downloaded: boolean;
+  downloading: boolean;
+  download_model: string;
+  download_stage: STTDownloadStage;
+  download_progress: number;
+  downloaded_bytes: number;
+  total_bytes: number;
+  download_error?: string | null;
+}
+
 export interface HealthResponse {
   status: string;
   agy_executable: string;
   brain_dir: string;
-  stt: {
-    model: string;
-    device: string;
-    compute_type: string;
-    loaded: boolean;
-    loading: boolean;
-    error?: string | null;
-  };
+  stt: STTStatusResponse;
 }

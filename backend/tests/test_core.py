@@ -168,8 +168,9 @@ def test_fastapi_endpoints_basic(isolated_env: dict[str, Path]) -> None:
         rs = client.get("/settings")
         assert rs.status_code == 200
         assert rs.json()["whisper_model"] == "large-v3-turbo"
-        assert rs.json()["theme"] == "light"
-        assert rs.json()["mascot_color"] == "#FF4FA3"
+        assert rs.json()["theme"] == "dark"
+        assert rs.json()["mascot_color"] == "#000000"
+        assert rs.json()["always_on_top"] is False
         assert rs.json()["mascot_eye_style"] == "kapsul"
         assert rs.json()["auto_startup"] is False
         assert rs.json()["monitor_index"] == 0
@@ -177,6 +178,7 @@ def test_fastapi_endpoints_basic(isolated_env: dict[str, Path]) -> None:
         assert rs.json()["ui_style"] == "default"
         assert rs.json()["dock_side"] == "right"
         assert rs.json()["dock_y_percent"] == 50
+        assert rs.json()["onboarding_completed"] is False
 
         rm = client.get("/display/monitors")
         assert rm.status_code == 200
@@ -187,25 +189,128 @@ def test_fastapi_endpoints_basic(isolated_env: dict[str, Path]) -> None:
             "/settings",
             json={
                 "prompt_style": "bug_report",
-                "theme": "dark",
+                "theme": "light",
                 "mascot_color": "#FF6B3D",
                 "mascot_eye_style": "sipit",
                 "mascot_type": "kucing",
                 "ui_style": "liquid_glass",
                 "dock_side": "left",
                 "dock_y_percent": 25,
+                "onboarding_completed": True,
             },
         )
         assert ru.status_code == 200
         assert ru.json()["prompt_style"] == "bug_report"
-        assert ru.json()["theme"] == "dark"
+        assert ru.json()["theme"] == "light"
         assert ru.json()["mascot_color"] == "#FF6B3D"
         assert ru.json()["mascot_eye_style"] == "sipit"
         assert ru.json()["mascot_type"] == "kucing"
         assert ru.json()["ui_style"] == "liquid_glass"
         assert ru.json()["dock_side"] == "left"
         assert ru.json()["dock_y_percent"] == 25
+        assert ru.json()["onboarding_completed"] is True
+
+        # Invalid hex color falls back cleanly to #000000
+        rbad = client.put("/settings", json={"mascot_color": "not-a-color"})
+        assert rbad.status_code == 200
+        assert rbad.json()["mascot_color"] == "#000000"
+
+        # Path traversal attempts rejected with 400
+        rt1 = client.get("/sessions/..%2Fsecret/context")
+        assert rt1.status_code in (400, 404)
+        rt2 = client.get("/sessions/bad..id/messages")
+        assert rt2.status_code == 400
 
         rh = client.get("/history")
         assert rh.status_code == 200
         assert rh.json() == []
+
+
+def test_stt_cache_detection_and_download_auto_apply(
+    isolated_env: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+    from app.main import app
+    from app.services import stt_service as stt_mod
+
+    hf_cache = tmp_path / "hf_cache"
+    hf_cache.mkdir(parents=True)
+    monkeypatch.setenv("HF_HUB_CACHE", str(hf_cache))
+
+    # Empty cache -> not downloaded
+    assert stt_mod.is_model_downloaded("large-v3-turbo") is False
+    assert stt_mod.is_model_downloaded("small") is False
+
+    # Populate mock model.bin for large-v3-turbo
+    snap_dir = hf_cache / "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo" / "snapshots" / "rev1"
+    snap_dir.mkdir(parents=True)
+    (snap_dir / "model.bin").write_bytes(b"mock-weights")
+    assert stt_mod.is_model_downloaded("large-v3-turbo") is True
+    assert stt_mod.is_model_downloaded("small") is False
+
+    # Mock snapshot_download and _ensure_model to test download + auto-apply flow
+    import huggingface_hub
+
+    def fake_snapshot_download(repo_id: str, allow_patterns=None, tqdm_class=None):  # noqa: ANN001
+        if tqdm_class is not None:
+            bar = tqdm_class(total=100, unit="B")
+            bar.update(50)
+            bar.update(50)
+            bar.close()
+        return str(snap_dir)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    monkeypatch.setattr(
+        stt_mod.stt_service,
+        "_ensure_model",
+        lambda name: (object(), "cpu", "int8"),
+    )
+
+    with TestClient(app) as client:
+        st = client.get("/stt/status")
+        assert st.status_code == 200
+        body = st.json()
+        assert body["downloaded_models"]["large-v3-turbo"] is True
+        assert body["downloaded_models"]["small"] is False
+        assert "downloading" in body
+        assert "download_stage" in body
+        assert "download_progress" in body
+
+        # Invalid model name rejected with 422
+        r_bad = client.post("/stt/download", json={"model_name": "invalid-model"})
+        assert r_bad.status_code == 422
+
+        # Trigger download for 'small' and wait briefly for worker thread
+        r_dl = client.post("/stt/download", json={"model_name": "small"})
+        assert r_dl.status_code == 200
+
+        deadline = time.monotonic() + 5.0
+        final_status = {}
+        while time.monotonic() < deadline:
+            final_status = client.get("/stt/status").json()
+            if not final_status["downloading"]:
+                break
+            time.sleep(0.05)
+
+        assert final_status["download_stage"] == "ready"
+        assert final_status["download_progress"] == 100.0
+        # Auto-apply updated active whisper_model in DB
+        assert client.get("/settings").json()["whisper_model"] == "small"
+
+        client.post("/stt/download/dismiss")
+        assert client.get("/stt/status").json()["download_stage"] == "idle"
+
+
+def test_normalize_audio_safety() -> None:
+    import numpy as np
+    from app.services.audio_service import normalize_audio
+
+    empty = np.array([], dtype=np.float32)
+    assert normalize_audio(empty).size == 0
+
+    with_nan = np.array([0.0, np.nan, np.inf, -np.inf, 0.1], dtype=np.float32)
+    cleaned = normalize_audio(with_nan)
+    assert np.all(np.isfinite(cleaned))
+    assert float(np.max(np.abs(cleaned))) > 0.1

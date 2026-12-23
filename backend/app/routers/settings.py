@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 
 from fastapi import APIRouter
@@ -8,10 +9,28 @@ from fastapi import APIRouter
 from app.config import PROJECT_ROOT
 from app.database import get_all_settings, update_settings
 from app.models.schemas import SettingsModel, SettingsUpdateRequest
-from app.services.display_service import list_monitors
 from app.services.stt_service import stt_service
 
 logger = logging.getLogger(__name__)
+
+_HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+def _sanitize_hex_color(value: str | None, fallback: str = "#000000") -> str:
+    raw = (value or "").strip()
+    if not _HEX_COLOR_RE.match(raw):
+        return fallback
+    if len(raw) == 4:
+        r, g, b = raw[1], raw[2], raw[3]
+        return f"#{r}{r}{g}{g}{b}{b}".upper()
+    return raw.upper()
+
+
+def _safe_int(value: str | None, fallback: int) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return fallback
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -54,18 +73,19 @@ def _to_model(raw: dict[str, str]) -> SettingsModel:
         auto_refine=raw.get("auto_refine", "true").lower() == "true",
         prompt_style=raw.get("prompt_style", "singkat"),  # type: ignore[arg-type]
         hotkey=raw.get("hotkey", "ctrl+shift+space"),
-        always_on_top=raw.get("always_on_top", "true").lower() == "true",
+        always_on_top=raw.get("always_on_top", "false").lower() == "true",
         default_model=raw.get("default_model", ""),
         use_vocab_hints=raw.get("use_vocab_hints", "true").lower() == "true",
-        theme=raw.get("theme", "light"),  # type: ignore[arg-type]
-        mascot_color=raw.get("mascot_color", "#FF4FA3"),
+        theme=raw.get("theme", "dark"),  # type: ignore[arg-type]
+        mascot_color=_sanitize_hex_color(raw.get("mascot_color"), "#000000"),
         mascot_eye_style=raw.get("mascot_eye_style", "kapsul"),  # type: ignore[arg-type]
         mascot_type=raw.get("mascot_type", "api"),  # type: ignore[arg-type]
         ui_style=raw.get("ui_style", "default"),  # type: ignore[arg-type]
         dock_side=raw.get("dock_side", "right"),  # type: ignore[arg-type]
-        dock_y_percent=max(5, min(95, int(raw.get("dock_y_percent", "50") or "50"))),
+        dock_y_percent=max(5, min(95, _safe_int(raw.get("dock_y_percent"), 50))),
         auto_startup=raw.get("auto_startup", "false").lower() == "true",
-        monitor_index=int(raw.get("monitor_index", "0") or "0"),
+        monitor_index=max(0, _safe_int(raw.get("monitor_index"), 0)),
+        onboarding_completed=raw.get("onboarding_completed", "false").lower() == "true",
     )
 
 
@@ -103,7 +123,7 @@ async def write_settings(body: SettingsUpdateRequest) -> SettingsModel:
     if body.theme is not None:
         updates["theme"] = body.theme
     if body.mascot_color is not None:
-        updates["mascot_color"] = body.mascot_color
+        updates["mascot_color"] = _sanitize_hex_color(body.mascot_color, "#000000")
     if body.mascot_eye_style is not None:
         updates["mascot_eye_style"] = body.mascot_eye_style
     if body.mascot_type is not None:
@@ -119,6 +139,8 @@ async def write_settings(body: SettingsUpdateRequest) -> SettingsModel:
         _apply_windows_startup(body.auto_startup)
     if body.monitor_index is not None:
         updates["monitor_index"] = str(max(0, int(body.monitor_index)))
+    if body.onboarding_completed is not None:
+        updates["onboarding_completed"] = "true" if body.onboarding_completed else "false"
 
     raw = update_settings(updates) if updates else get_all_settings()
     return _to_model(raw)

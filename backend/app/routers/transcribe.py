@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from app.database import get_all_settings, get_session_cache
-from app.models.schemas import AudioLevelResponse, TranscribeResponse
+from app.models.schemas import AudioLevelResponse, STTDownloadRequest, TranscribeResponse
 from app.services.audio_service import list_input_devices, recorder
 from app.services.stt_service import stt_service
 
@@ -126,4 +126,18 @@ async def transcribe_upload(
 
 @router.get("/stt/status")
 async def stt_status() -> dict:
+    return stt_service.get_status()
+
+
+@router.post("/stt/download")
+async def stt_download(body: STTDownloadRequest) -> dict:
+    try:
+        return stt_service.start_download_and_apply(body.model_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/stt/download/dismiss")
+async def stt_download_dismiss() -> dict:
+    stt_service.reset_download_state()
     return stt_service.get_status()
