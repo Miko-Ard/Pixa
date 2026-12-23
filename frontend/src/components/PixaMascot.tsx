@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { deriveMascotPalette } from "../utils/colorTheme";
+import { Chibi3DRenderer } from "./mascot/Chibi3DRenderer";
+import { MascotEyesOverlay } from "./mascot/MascotEyesOverlay";
 import type { MascotEyeStyle, MascotExpression, MascotType } from "../types";
 
 interface PixaMascotProps {
@@ -70,6 +72,7 @@ export function PixaMascot({
   className = "",
 }: PixaMascotProps) {
   const uid = useId().replace(/:/g, "");
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const [eyeOffset, setEyeOffset] = useState({ x: 0, y: 0 });
@@ -90,7 +93,7 @@ export function PixaMascot({
   useEffect(() => {
     const handleMove = (e: MouseEvent) => {
       if (activeSleeping || forcedExpression === "melirik" || state === "thinking") return;
-      const el = svgRef.current;
+      const el = svgRef.current || wrapRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
@@ -213,6 +216,7 @@ export function PixaMascot({
 
   return (
     <div
+      ref={wrapRef}
       className={`pixa-mascot-wrap ${activeListening ? "is-listening" : ""} ${activeThinking ? "is-thinking" : ""} ${activeSleeping ? "is-sleeping" : ""} ${activeSurprised ? "is-surprised" : ""} ${isBooping ? "is-booping" : ""} ${className}`}
       style={{ width: size, height: size }}
       onClick={handleClick}
@@ -240,7 +244,33 @@ export function PixaMascot({
         </span>
       )}
 
-      <svg
+      {mascotType === "chibi" ? (
+        <div
+          style={{
+            position: "relative",
+            width: size,
+            height: size,
+            transform: `scale(${listenScale})`,
+            transition: "transform 130ms cubic-bezier(0.22, 1, 0.36, 1)",
+          }}
+        >
+          <Chibi3DRenderer
+            color={color}
+            size={size}
+            glowColor={palette.glow}
+            isListening={activeListening}
+          />
+          <MascotEyesOverlay
+            eyeStyle={eyeStyle}
+            eyeOffset={eyeOffset}
+            eyeScaleY={eyeScaleY}
+            activeSleeping={activeSleeping}
+            activeThinking={activeThinking}
+            activeHappy={activeHappy}
+          />
+        </div>
+      ) : (
+        <svg
         ref={svgRef}
         viewBox="0 0 100 100"
         width={size}
@@ -393,165 +423,6 @@ export function PixaMascot({
           </>
         )}
 
-        {/* === SILHOUETTE 3: CHIBI (3D vinyl girl matching reference image) === */}
-        {mascotType === "chibi" && (
-          <>
-            {/* Ambient outer glow */}
-            <ellipse
-              cx="50"
-              cy="56"
-              rx="38"
-              ry="34"
-              fill={palette.glow}
-              filter={`url(#soft-${uid})`}
-              opacity={activeListening ? 0.85 : 0.42}
-            />
-
-            {/* Back wavy scalloped hair curls (outer left/right + bottom lobes) */}
-            <g>
-              <circle cx="19" cy="64" r="11" fill={`url(#curl-${uid})`} />
-              <circle cx="81" cy="64" r="11" fill={`url(#curl-${uid})`} />
-              <circle cx="24" cy="77" r="11.5" fill={`url(#curl-${uid})`} />
-              <circle cx="76" cy="77" r="11.5" fill={`url(#curl-${uid})`} />
-              <circle cx="36" cy="81" r="11" fill={`url(#curl-${uid})`} />
-              <circle cx="64" cy="81" r="11" fill={`url(#curl-${uid})`} />
-              <circle cx="50" cy="83" r="10.8" fill={`url(#curl-${uid})`} />
-              {/* Soft bottom curl highlights so dark/black color stays sculpted */}
-              <path
-                d="M20 84 Q24 87 28 84 M33 88 Q36 90 40 88 M46 90 Q50 92 54 90 M60 88 Q64 90 67 88 M72 84 Q76 87 80 84"
-                fill="none"
-                stroke={palette.rim}
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                opacity="0.32"
-              />
-            </g>
-
-            {/* Cute rounded ears (NOT headphones — peeking gently behind side hair locks) */}
-            <g>
-              <ellipse cx="21.5" cy="61.5" rx="6.2" ry="8.5" fill={`url(#ear-${uid})`} transform="rotate(-12 21.5 61.5)" />
-              <ellipse cx="22.8" cy="61.5" rx="3.1" ry="5.2" fill={palette.deep} opacity="0.22" transform="rotate(-12 22.8 61.5)" />
-              <ellipse cx="78.5" cy="61.5" rx="6.2" ry="8.5" fill={`url(#ear-${uid})`} transform="rotate(12 78.5 61.5)" />
-              <ellipse cx="77.2" cy="61.5" rx="3.1" ry="5.2" fill={palette.deep} opacity="0.22" transform="rotate(12 77.2 61.5)" />
-            </g>
-
-            {/* AO shadow cast by protruding round face onto bottom curls */}
-            <ellipse
-              cx="50"
-              cy="75"
-              rx="23.5"
-              ry="10"
-              fill={palette.deep}
-              opacity="0.48"
-              filter={`url(#ao-${uid})`}
-            />
-
-            {/* Protruding plush round face */}
-            <ellipse cx="50" cy="61.5" rx="23.5" ry="20.5" fill={`url(#face-${uid})`} />
-
-            {/* Facial AO shadows (from bangs + side hair strands) & prominent lower-cheek highlight */}
-            <g clipPath={`url(#clip-face-${uid})`}>
-              {/* Bright soft center-lower cheek glow */}
-              <ellipse cx="50" cy="69" rx="17" ry="11.5" fill="#FFFFFF" opacity="0.16" />
-              <ellipse cx="50" cy="61.5" rx="23.5" ry="20.5" fill={`url(#chin-rim-${uid})`} />
-              {/* Cast shadow under blunt bangs */}
-              <ellipse
-                cx="50"
-                cy="49.5"
-                rx="22"
-                ry="7.5"
-                fill={palette.deep}
-                opacity="0.52"
-                filter={`url(#ao-${uid})`}
-              />
-              {/* Left & right side-hair shadows on cheeks */}
-              <ellipse
-                cx="26.5"
-                cy="57"
-                rx="5.2"
-                ry="13"
-                fill={palette.deep}
-                opacity="0.34"
-                filter={`url(#ao-${uid})`}
-              />
-              <ellipse
-                cx="73.5"
-                cy="57"
-                rx="5.2"
-                ry="13"
-                fill={palette.deep}
-                opacity="0.34"
-                filter={`url(#ao-${uid})`}
-              />
-            </g>
-
-            {/* Tiny flame ahoge tuft on top */}
-            <path d={CHIBI_AHOGE_PATH} fill={`url(#body-${uid})`} />
-            <path
-              d="M49 12 C50 9, 52 8, 54 10"
-              fill="none"
-              stroke={palette.rim}
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              opacity="0.6"
-            />
-
-            {/* Main glossy hair dome */}
-            <path d={CHIBI_DOME_PATH} fill={`url(#body-${uid})`} />
-
-            {/* Curved side hair locks hugging cheeks down toward jawline */}
-            <path
-              d="M27 42 C22 46, 20 58, 25 68 C27 71, 31 70, 30 66 C27 59, 28 49, 32 45 Z"
-              fill={`url(#body-${uid})`}
-            />
-            <path
-              d="M73 42 C78 46, 80 58, 75 68 C73 71, 69 70, 70 66 C73 59, 72 49, 68 45 Z"
-              fill={`url(#body-${uid})`}
-            />
-
-            {/* 3 plush layered blunt bang locks with subtle part crevices */}
-            <path
-              d="M28 46 C28 31, 36 22, 41 22 L40 49 C36 50.5, 31 50, 28 46 Z"
-              fill={`url(#body-${uid})`}
-            />
-            <path
-              d="M40 22 C45 20, 55 20, 60 22 L60 49 C55 51, 45 51, 40 49 Z"
-              fill={`url(#body-${uid})`}
-            />
-            <path
-              d="M59 22 C64 22, 72 31, 72 46 C69 50, 64 50.5, 60 49 Z"
-              fill={`url(#body-${uid})`}
-            />
-
-            {/* Soft dark parting shadows between bangs */}
-            <path
-              d="M40 29 L40 48.5 M60 29 L60 48.5"
-              stroke={palette.deep}
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              opacity="0.45"
-            />
-
-            {/* Glossy rim highlights along hair dome & bangs (keeps black chibi clearly sculpted!) */}
-            <path
-              d="M27 36 C32 25, 42 20, 54 21"
-              fill="none"
-              stroke={palette.rim}
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              opacity="0.42"
-            />
-            <path
-              d="M44 46.5 C48 47.6, 52 47.6, 56 46.5"
-              fill="none"
-              stroke={palette.rim}
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              opacity="0.34"
-            />
-          </>
-        )}
-
         {/* === SHARED PURE-WHITE EXPRESSIVE EYES === */}
         <g
           className={`mascot-eyes ${activeThinking ? "eyes-thinking" : ""}`}
@@ -622,6 +493,7 @@ export function PixaMascot({
           )}
         </g>
       </svg>
+      )}
     </div>
   );
 }
